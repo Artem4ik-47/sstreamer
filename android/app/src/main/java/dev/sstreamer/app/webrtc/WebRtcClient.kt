@@ -1,6 +1,7 @@
 package dev.sstreamer.app.webrtc
 
 import android.content.Context
+import android.media.MediaRecorder
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -36,6 +37,7 @@ class WebRtcClient(
     private val context: Context,
     private val baseUrl: String,
     private val token: String,
+    private val voiceProcessing: Boolean,
     private val onMessage: (JSONObject) -> Unit,
     private val onLevel: (Float) -> Unit,
     private val onConnectionState: (PeerConnection.PeerConnectionState) -> Unit,
@@ -52,8 +54,13 @@ class WebRtcClient(
                 .createInitializationOptions()
         )
         val adm = JavaAudioDeviceModule.builder(context.applicationContext)
-            .setUseHardwareAcousticEchoCanceler(true)
-            .setUseHardwareNoiseSuppressor(true)
+            // VOICE_COMMUNICATION applies the system echo canceller; plain MIC does not.
+            .setAudioSource(
+                if (voiceProcessing) MediaRecorder.AudioSource.VOICE_COMMUNICATION
+                else MediaRecorder.AudioSource.MIC
+            )
+            .setUseHardwareAcousticEchoCanceler(voiceProcessing)
+            .setUseHardwareNoiseSuppressor(voiceProcessing)
             .setSamplesReadyCallback { onLevel(rms(it.data)) }
             .createAudioDeviceModule()
         this.adm = adm
@@ -61,9 +68,12 @@ class WebRtcClient(
         this.factory = factory
 
         val constraints = MediaConstraints().apply {
-            for (k in listOf("googEchoCancellation", "googNoiseSuppression", "googAutoGainControl", "googHighpassFilter")) {
-                mandatory.add(MediaConstraints.KeyValuePair(k, "true"))
-            }
+            val voice = voiceProcessing.toString()
+            mandatory.add(MediaConstraints.KeyValuePair("googEchoCancellation", voice))
+            mandatory.add(MediaConstraints.KeyValuePair("googNoiseSuppression", voice))
+            mandatory.add(MediaConstraints.KeyValuePair("googHighpassFilter", voice))
+            // Gain control stays on: it lifts quiet sources (e.g. a phone speaker at low volume).
+            mandatory.add(MediaConstraints.KeyValuePair("googAutoGainControl", "true"))
         }
         val source = factory.createAudioSource(constraints)
         val track = factory.createAudioTrack("mic", source)

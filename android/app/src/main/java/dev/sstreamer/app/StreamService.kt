@@ -55,6 +55,7 @@ class StreamService : Service() {
                     context = applicationContext,
                     baseUrl = settings.url,
                     token = settings.token,
+                    voiceProcessing = settings.voiceProcessing,
                     onMessage = ::onMessage,
                     onLevel = StreamRepository::setLevel,
                     onConnectionState = ::onConnectionState,

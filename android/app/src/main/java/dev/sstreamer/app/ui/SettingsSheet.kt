@@ -23,6 +23,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberBottomSheetState
@@ -48,6 +49,7 @@ fun SettingsSheet(
     val tokenState = rememberTextFieldState(initial.token)
     val token = tokenState.text.toString()
     var showToken by remember { mutableStateOf(false) }
+    var voice by remember { mutableStateOf(initial.voiceProcessing) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -93,6 +95,22 @@ fun SettingsSheet(
                 },
                 modifier = Modifier.fillMaxWidth(),
             )
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Voice processing", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Echo cancellation and noise suppression. Turn on when you speak into the phone; " +
+                            "leave off to transcribe sound playing from the phone itself.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = voice, onCheckedChange = { voice = it })
+            }
             Spacer(Modifier.height(4.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 FilledTonalButton(
@@ -101,7 +119,7 @@ fun SettingsSheet(
                     modifier = Modifier.weight(1f),
                 ) { Text("Test connection") }
                 Button(
-                    onClick = { onSave(Settings(url.trim(), token.trim())) },
+                    onClick = { onSave(Settings(url.trim(), token.trim(), voice)) },
                     enabled = url.isNotBlank() && token.isNotBlank(),
                     modifier = Modifier.weight(1f),
                 ) { Text("Save") }

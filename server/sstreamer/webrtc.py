@@ -13,6 +13,7 @@ from aiortc.mediastreams import MediaStreamError
 
 from .asr.base import SAMPLE_RATE, Recognizer
 from .config import Config
+from .recorder import WavRecorder
 from .session import Session
 from .store import TranscriptStore
 
@@ -32,7 +33,8 @@ class PeerManager:
         pc = RTCPeerConnection()
         self.pcs.add(pc)
         store = TranscriptStore(self.cfg.path(self.cfg.get("server", "transcripts_dir", "transcripts")), sid)
-        session = Session(sid, self.cfg, self.rec, self.executor, store)
+        recorder = WavRecorder(store.wav) if self.cfg.get("recording", "enabled", True) else None
+        session = Session(sid, self.cfg, self.rec, self.executor, store, recorder)
         log.info("[%s] new session", sid)
 
         @pc.on("datachannel")
@@ -65,6 +67,7 @@ class PeerManager:
                 frame = await track.recv()
                 for f in resampler.resample(frame):
                     pcm = f.to_ndarray().reshape(-1)
+                    session.record(pcm)
                     session.feed(pcm.astype(np.float32) / 32768.0)
         except MediaStreamError:
             pass

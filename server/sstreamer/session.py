@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -36,11 +37,17 @@ def make_vad(cfg: Config) -> sherpa_onnx.VoiceActivityDetector:
 
 class Session:
     def __init__(self, session_id: str, cfg: Config, recognizer: Recognizer,
-                 executor: ThreadPoolExecutor, store: TranscriptStore):
+                 executor: ThreadPoolExecutor, store: TranscriptStore, recorder=None):
         self.id = session_id
         self.rec = recognizer
         self.executor = executor
         self.store = store
+        self.recorder = recorder
+        self.normalize = bool(cfg.get("asr", "normalize", True))
+        self._lvl_sumsq = 0.0
+        self._lvl_n = 0
+        self._lvl_peak = 0.0
+        self._lvl_speech = 0
         self.vad = make_vad(cfg)
         self.phantoms = [p.lower() for p in cfg.get("asr", "phantom_phrases", [])]
         self.partial_interval = float(cfg.get("stream", "partial_interval", 1.0))
@@ -66,8 +73,40 @@ class Session:
         return any(p in t for p in self.phantoms)
 
     # ---- audio input --------------------------------------------------
+    def record(self, pcm16: np.ndarray) -> None:
+        if self.recorder is not None:
+            self.recorder.write(pcm16)
+
+    def _log_level(self, samples: np.ndarray) -> None:
+        if len(samples) == 0:
+            return
+        self._lvl_sumsq += float(np.dot(samples, samples))
+        self._lvl_n += len(samples)
+        self._lvl_peak = max(self._lvl_peak, float(np.abs(samples).max()))
+        if self.vad.is_speech_detected():
+            self._lvl_speech += len(samples)
+        if self._lvl_n >= 10 * SAMPLE_RATE:
+            db = lambda x: 20 * math.log10(max(x, 1e-9))
+            rms = math.sqrt(self._lvl_sumsq / self._lvl_n)
+            log.info("[%s] input level: rms %.0f dBFS, peak %.0f dBFS, vad speech %.0f%%",
+                     self.id, db(rms), db(self._lvl_peak), 100 * self._lvl_speech / self._lvl_n)
+            self._lvl_sumsq = 0.0
+            self._lvl_n = 0
+            self._lvl_peak = 0.0
+            self._lvl_speech = 0
+
+    def _prep(self, audio: np.ndarray) -> np.ndarray:
+        """Boost quiet segments so the ASR sees a sensible level (gain capped at 20x)."""
+        if not self.normalize or len(audio) == 0:
+            return audio
+        peak = float(np.abs(audio).max())
+        if 0 < peak < 0.5:
+            audio = audio * min(0.7 / peak, 20.0)
+        return audio
+
     def feed(self, samples: np.ndarray) -> None:
         """samples: float32 mono 16 kHz. Called from the event loop."""
+        self._log_level(samples)
         self._pending = np.concatenate([self._pending, samples])
         while len(self._pending) >= VAD_WINDOW:
             chunk, self._pending = self._pending[:VAD_WINDOW], self._pending[VAD_WINDOW:]
@@ -100,7 +139,7 @@ class Session:
     async def _partial(self, audio: np.ndarray) -> None:
         try:
             loop = asyncio.get_running_loop()
-            res = await loop.run_in_executor(self.executor, self.rec.transcribe, audio)
+            res = await loop.run_in_executor(self.executor, self.rec.transcribe, self._prep(audio))
             if res.text and not self._is_phantom(res.text):
                 self._send({"type": "partial", "text": res.text})
         except Exception:
@@ -119,7 +158,7 @@ class Session:
                 await prev
             loop = asyncio.get_running_loop()
             t0 = time.monotonic()
-            res = await loop.run_in_executor(self.executor, self.rec.transcribe, audio)
+            res = await loop.run_in_executor(self.executor, self.rec.transcribe, self._prep(audio))
             dur = len(audio) / SAMPLE_RATE
             took = time.monotonic() - t0
             log.info("[%s] final %.1fs audio in %.2fs (RTF %.2f): %r",
@@ -145,3 +184,6 @@ class Session:
             log.exception("flush failed")
         if self._tasks:
             await asyncio.gather(*self._tasks, return_exceptions=True)
+        if self.recorder is not None:
+            self.recorder.close()
+            self.recorder = None

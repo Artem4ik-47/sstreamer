@@ -13,6 +13,7 @@ class TranscriptStore:
         base = directory / f"{stamp}_{session_id}"
         self.jsonl = base.with_suffix(".jsonl")
         self.txt = base.with_suffix(".txt")
+        self.wav = base.with_suffix(".wav")
 
     def append(self, record: dict) -> None:
         with open(self.jsonl, "a", encoding="utf-8") as f:

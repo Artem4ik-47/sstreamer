@@ -23,6 +23,8 @@ Android app (Kotlin, Compose, Material 3)          Server (Python, aiortc)
 * **Silero VAD** cuts the stream into utterances (max 15 s). Only speech reaches the model.
 * **Output** – `partial` messages while you talk (about once a second), a `final` message per
   utterance; finals are also appended to `transcripts/*.jsonl` / `*.txt` on the server.
+  The full incoming audio is saved next to them as `<session>.wav` (16 kHz mono, about 115 MB/hour;
+  disable with `[recording] enabled = false`).
 
 ### Deploy / update
 
@@ -58,6 +60,8 @@ Open the `android/` folder in Android Studio, or run
 `./gradlew assembleDebug` (JDK 17+ and the Android SDK are required).
 In the app: ⚙ → enter the server URL (`http://HOST:8080`) and the token → tap the mic.
 Streaming runs in a foreground service, so it continues with the screen off.
+The **Voice processing** switch in settings turns echo cancellation and noise suppression on or off.
+Leave it off to transcribe sound playing from the phone itself; turn it on when you speak into the phone.
 
 ## Security notes
 
