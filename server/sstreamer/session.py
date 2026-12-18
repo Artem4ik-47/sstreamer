@@ -1,0 +1,147 @@
+"""One streaming session: VAD -> ASR -> data channel + disk."""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+import numpy as np
+import sherpa_onnx
+
+from .asr.base import SAMPLE_RATE, Recognizer
+from .config import Config
+from .store import TranscriptStore
+
+log = logging.getLogger(__name__)
+
+VAD_WINDOW = 512  # Silero VAD frame size at 16 kHz
+PREROLL = int(0.4 * SAMPLE_RATE)
+
+
+def make_vad(cfg: Config) -> sherpa_onnx.VoiceActivityDetector:
+    v = cfg.section("vad")
+    c = sherpa_onnx.VadModelConfig()
+    c.silero_vad.model = str(cfg.path(v.get("model", "models/silero_vad.onnx")))
+    c.silero_vad.threshold = float(v.get("threshold", 0.5))
+    c.silero_vad.min_silence_duration = float(v.get("min_silence_duration", 0.6))
+    c.silero_vad.min_speech_duration = float(v.get("min_speech_duration", 0.25))
+    c.silero_vad.max_speech_duration = float(v.get("max_speech_duration", 15.0))
+    c.silero_vad.window_size = VAD_WINDOW
+    c.sample_rate = SAMPLE_RATE
+    c.num_threads = 1
+    return sherpa_onnx.VoiceActivityDetector(c, buffer_size_in_seconds=60)
+
+
+class Session:
+    def __init__(self, session_id: str, cfg: Config, recognizer: Recognizer,
+                 executor: ThreadPoolExecutor, store: TranscriptStore):
+        self.id = session_id
+        self.rec = recognizer
+        self.executor = executor
+        self.store = store
+        self.vad = make_vad(cfg)
+        self.phantoms = [p.lower() for p in cfg.get("asr", "phantom_phrases", [])]
+        self.partial_interval = float(cfg.get("stream", "partial_interval", 1.0))
+        if not getattr(recognizer, "supports_partials", True):
+            self.partial_interval = 0.0
+        self.channel = None
+        self._pending = np.zeros(0, dtype=np.float32)  # not yet fed to VAD
+        self._utt = np.zeros(0, dtype=np.float32)  # audio of the current utterance
+        self._fed = 0  # samples fed to VAD (session timeline)
+        self._partial_busy = False
+        self._last_partial = 0.0
+        self._tasks: set[asyncio.Task] = set()
+        self._final_chain: asyncio.Future | None = None
+
+    # ---- output -------------------------------------------------------
+    def _send(self, msg: dict) -> None:
+        ch = self.channel
+        if ch is not None and ch.readyState == "open":
+            ch.send(json.dumps(msg, ensure_ascii=False))
+
+    def _is_phantom(self, text: str) -> bool:
+        t = text.lower()
+        return any(p in t for p in self.phantoms)
+
+    # ---- audio input --------------------------------------------------
+    def feed(self, samples: np.ndarray) -> None:
+        """samples: float32 mono 16 kHz. Called from the event loop."""
+        self._pending = np.concatenate([self._pending, samples])
+        while len(self._pending) >= VAD_WINDOW:
+            chunk, self._pending = self._pending[:VAD_WINDOW], self._pending[VAD_WINDOW:]
+            self.vad.accept_waveform(chunk)
+            self._fed += VAD_WINDOW
+            self._utt = np.concatenate([self._utt, chunk])
+            if not self.vad.is_speech_detected() and self.vad.empty():
+                self._utt = self._utt[-PREROLL:]
+
+        while not self.vad.empty():
+            seg = self.vad.front
+            start = seg.start / SAMPLE_RATE
+            audio = np.array(seg.samples, dtype=np.float32)
+            self.vad.pop()
+            self._utt = np.zeros(0, dtype=np.float32)
+            self._spawn(self._final(audio, start))
+
+        if (self.partial_interval > 0 and self.vad.is_speech_detected()
+                and not self._partial_busy and len(self._utt) > 0.5 * SAMPLE_RATE
+                and time.monotonic() - self._last_partial >= self.partial_interval):
+            self._partial_busy = True
+            self._spawn(self._partial(self._utt.copy()))
+
+    def _spawn(self, coro) -> None:
+        t = asyncio.get_running_loop().create_task(coro)
+        self._tasks.add(t)
+        t.add_done_callback(self._tasks.discard)
+
+    # ---- decoding -----------------------------------------------------
+    async def _partial(self, audio: np.ndarray) -> None:
+        try:
+            loop = asyncio.get_running_loop()
+            res = await loop.run_in_executor(self.executor, self.rec.transcribe, audio)
+            if res.text and not self._is_phantom(res.text):
+                self._send({"type": "partial", "text": res.text})
+        except Exception:
+            log.exception("partial decode failed")
+        finally:
+            self._last_partial = time.monotonic()
+            self._partial_busy = False
+
+    async def _final(self, audio: np.ndarray, start: float) -> None:
+        # keep finals in order
+        prev = self._final_chain
+        fut = asyncio.get_running_loop().create_future()
+        self._final_chain = fut
+        try:
+            if prev is not None:
+                await prev
+            loop = asyncio.get_running_loop()
+            t0 = time.monotonic()
+            res = await loop.run_in_executor(self.executor, self.rec.transcribe, audio)
+            dur = len(audio) / SAMPLE_RATE
+            took = time.monotonic() - t0
+            log.info("[%s] final %.1fs audio in %.2fs (RTF %.2f): %r",
+                     self.id, dur, took, took / max(dur, 1e-6), res.text)
+            if not res.text or self._is_phantom(res.text):
+                return
+            msg = {"type": "final", "text": res.text, "lang": res.lang,
+                   "start": round(start, 2), "end": round(start + dur, 2),
+                   "ts": time.time()}
+            self.store.append(msg)
+            self._send(msg)
+        except Exception:
+            log.exception("final decode failed")
+        finally:
+            fut.set_result(None)
+
+    async def close(self) -> None:
+        """Flush remaining audio and wait for pending decodes."""
+        try:
+            self.vad.flush()
+            self.feed(np.zeros(0, dtype=np.float32))
+        except Exception:
+            log.exception("flush failed")
+        if self._tasks:
+            await asyncio.gather(*self._tasks, return_exceptions=True)

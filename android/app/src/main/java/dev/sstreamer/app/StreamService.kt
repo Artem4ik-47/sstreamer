@@ -1,0 +1,152 @@
+package dev.sstreamer.app
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.IBinder
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
+import dev.sstreamer.app.webrtc.WebRtcClient
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import org.webrtc.PeerConnection
+
+/** Foreground service that owns the WebRTC connection so streaming survives screen-off. */
+class StreamService : Service() {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var client: WebRtcClient? = null
+    private var job: Job? = null
+    private var stopping = false
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_STOP -> stopStreaming(null)
+            else -> startStreaming()
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun startStreaming() {
+        if (job?.isActive == true) return
+        stopping = false
+        createChannel()
+        ServiceCompat.startForeground(
+            this, NOTIFICATION_ID, notification("Connecting…"),
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE,
+        )
+        StreamRepository.setStatus(Status.Connecting)
+        job = scope.launch {
+            try {
+                val settings = Prefs(applicationContext).flow.first()
+                val c = WebRtcClient(
+                    context = applicationContext,
+                    baseUrl = settings.url,
+                    token = settings.token,
+                    onMessage = ::onMessage,
+                    onLevel = StreamRepository::setLevel,
+                    onConnectionState = ::onConnectionState,
+                )
+                client = c
+                c.connect()
+            } catch (e: Exception) {
+                stopStreaming(e.message ?: e.javaClass.simpleName)
+            }
+        }
+    }
+
+    private fun onMessage(j: org.json.JSONObject) {
+        // callbacks arrive on WebRTC threads
+        scope.launch {
+            when (j.optString("type")) {
+                "partial" -> StreamRepository.setPartial(j.optString("text"))
+                "final" -> StreamRepository.addFinal(j.optString("text"), j.optString("lang"))
+            }
+        }
+    }
+
+    private fun onConnectionState(s: PeerConnection.PeerConnectionState) {
+        scope.launch {
+            if (stopping) return@launch
+            when (s) {
+                PeerConnection.PeerConnectionState.CONNECTED -> {
+                    StreamRepository.setStatus(Status.Live)
+                    getSystemService(NotificationManager::class.java)
+                        .notify(NOTIFICATION_ID, notification("Streaming to server"))
+                }
+                PeerConnection.PeerConnectionState.FAILED,
+                PeerConnection.PeerConnectionState.CLOSED,
+                PeerConnection.PeerConnectionState.DISCONNECTED -> stopStreaming("Connection lost")
+                else -> {}
+            }
+        }
+    }
+
+    private fun stopStreaming(error: String?) {
+        if (stopping) return
+        stopping = true
+        job?.cancel()
+        client?.close()
+        client = null
+        if (error != null) StreamRepository.setStatus(Status.Error, error) else StreamRepository.setStatus(Status.Idle)
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        if (!stopping) {
+            client?.close()
+            StreamRepository.setStatus(Status.Idle)
+        }
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    private fun createChannel() {
+        val ch = NotificationChannel(CHANNEL_ID, "Streaming", NotificationManager.IMPORTANCE_LOW)
+        getSystemService(NotificationManager::class.java).createNotificationChannel(ch)
+    }
+
+    private fun notification(text: String): Notification {
+        val open = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val stop = PendingIntent.getService(
+            this, 1, Intent(this, StreamService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setContentTitle("sstreamer")
+            .setContentText(text)
+            .setContentIntent(open)
+            .addAction(0, "Stop", stop)
+            .setOngoing(true)
+            .build()
+    }
+
+    companion object {
+        private const val CHANNEL_ID = "stream"
+        private const val NOTIFICATION_ID = 1
+        const val ACTION_STOP = "dev.sstreamer.app.STOP"
+
+        fun start(context: Context) =
+            ContextCompat.startForegroundService(context, Intent(context, StreamService::class.java))
+
+        fun stop(context: Context) =
+            context.startService(Intent(context, StreamService::class.java).setAction(ACTION_STOP))
+    }
+}

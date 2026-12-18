@@ -1,0 +1,54 @@
+# sstreamer server configuration.
+# Override the token with the SSTREAMER_TOKEN environment variable.
+
+[server]
+host = "0.0.0.0"
+port = 8080
+transcripts_dir = "transcripts"
+
+[auth]
+token = "change-me"
+
+[asr]
+# "parakeet" (default, sherpa-onnx, no hallucinated text on silence)
+# or "whisper" (faster-whisper). Switch here and restart the service.
+backend = "parakeet"
+num_threads = 8
+# Phrases (lower-case, substring match) that are dropped from the output.
+# Mostly useful for Whisper, which invents these on noise.
+phantom_phrases = [
+    "продолжение следует",
+    "субтитры сделал",
+    "субтитры создавал",
+    "редактор субтитров",
+    "thanks for watching",
+    "thank you for watching",
+]
+
+[asr.parakeet]
+model_dir = "models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8"
+
+[asr.whisper]
+model = "large-v3-turbo"
+compute_type = "int8"
+# empty = auto-detect (Russian + English)
+language = ""
+beam_size = 1
+# interim results with Whisper are slow on CPU; enable only if you have headroom
+partials = false
+no_speech_threshold = 0.6
+log_prob_threshold = -1.0
+compression_ratio_threshold = 2.4
+hallucination_silence_threshold = 2.0
+
+[vad]
+model = "models/silero_vad.onnx"
+threshold = 0.5
+min_silence_duration = 0.6
+min_speech_duration = 0.25
+max_speech_duration = 15.0
+
+[stream]
+# Seconds between interim ("partial") results while someone is talking.
+# 0 disables partials.
+partial_interval = 1.0

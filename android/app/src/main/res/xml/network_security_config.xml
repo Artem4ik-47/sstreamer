@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Signaling may use plain http:// (the audio itself is always DTLS-SRTP encrypted).
+     Prefer https:// behind a reverse proxy: the access token is sent in the signaling request. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

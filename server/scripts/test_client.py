@@ -1,0 +1,52 @@
+#!/usr/bin/env python3
+"""Stream a WAV/audio file to the server over WebRTC and print transcripts.
+
+usage: test_client.py http://HOST:8080 TOKEN file.wav [--tail 3]
+Requires: aiortc, aiohttp (same venv as the server).
+"""
+import argparse
+import asyncio
+import json
+
+import aiohttp
+from aiortc import RTCPeerConnection, RTCSessionDescription
+from aiortc.contrib.media import MediaPlayer
+
+
+async def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("url")
+    ap.add_argument("token")
+    ap.add_argument("file")
+    ap.add_argument("--tail", type=float, default=4.0, help="seconds to wait after the file ends")
+    a = ap.parse_args()
+
+    player = MediaPlayer(a.file)
+    pc = RTCPeerConnection()
+    pc.addTrack(player.audio)
+    channel = pc.createDataChannel("transcript")
+    done = asyncio.Event()
+
+    @channel.on("message")
+    def on_message(m):
+        print(m, flush=True)
+
+    @player.audio.on("ended")
+    def on_ended():
+        done.set()
+
+    await pc.setLocalDescription(await pc.createOffer())
+    async with aiohttp.ClientSession() as http:
+        async with http.post(a.url.rstrip("/") + "/offer", json={
+            "sdp": pc.localDescription.sdp, "type": pc.localDescription.type, "token": a.token,
+        }) as r:
+            if r.status != 200:
+                raise SystemExit(f"signaling failed: {r.status} {await r.text()}")
+            ans = await r.json()
+    await pc.setRemoteDescription(RTCSessionDescription(**ans))
+    await done.wait()
+    await asyncio.sleep(a.tail)
+    await pc.close()
+
+
+asyncio.run(main())

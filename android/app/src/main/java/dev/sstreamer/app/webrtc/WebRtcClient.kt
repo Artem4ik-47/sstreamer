@@ -1,0 +1,200 @@
+package dev.sstreamer.app.webrtc
+
+import android.content.Context
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+import org.webrtc.AudioTrack
+import org.webrtc.DataChannel
+import org.webrtc.IceCandidate
+import org.webrtc.MediaConstraints
+import org.webrtc.MediaStream
+import org.webrtc.PeerConnection
+import org.webrtc.PeerConnectionFactory
+import org.webrtc.SdpObserver
+import org.webrtc.SessionDescription
+import org.webrtc.audio.JavaAudioDeviceModule
+import java.nio.charset.StandardCharsets
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlin.math.sqrt
+
+/**
+ * Streams the microphone to the server over WebRTC and receives transcripts on a data channel.
+ *
+ * Signaling is a single HTTP POST /offer {sdp, type, token} -> {sdp, type}.
+ */
+class WebRtcClient(
+    private val context: Context,
+    private val baseUrl: String,
+    private val token: String,
+    private val onMessage: (JSONObject) -> Unit,
+    private val onLevel: (Float) -> Unit,
+    private val onConnectionState: (PeerConnection.PeerConnectionState) -> Unit,
+) {
+    private var factory: PeerConnectionFactory? = null
+    private var adm: JavaAudioDeviceModule? = null
+    private var pc: PeerConnection? = null
+    private var channel: DataChannel? = null
+    private var track: AudioTrack? = null
+
+    suspend fun connect() {
+        PeerConnectionFactory.initialize(
+            PeerConnectionFactory.InitializationOptions.builder(context.applicationContext)
+                .createInitializationOptions()
+        )
+        val adm = JavaAudioDeviceModule.builder(context.applicationContext)
+            .setUseHardwareAcousticEchoCanceler(true)
+            .setUseHardwareNoiseSuppressor(true)
+            .setSamplesReadyCallback { onLevel(rms(it.data)) }
+            .createAudioDeviceModule()
+        this.adm = adm
+        val factory = PeerConnectionFactory.builder().setAudioDeviceModule(adm).createPeerConnectionFactory()
+        this.factory = factory
+
+        val constraints = MediaConstraints().apply {
+            for (k in listOf("googEchoCancellation", "googNoiseSuppression", "googAutoGainControl", "googHighpassFilter")) {
+                mandatory.add(MediaConstraints.KeyValuePair(k, "true"))
+            }
+        }
+        val source = factory.createAudioSource(constraints)
+        val track = factory.createAudioTrack("mic", source)
+        this.track = track
+
+        val gathered = CompletableDeferred<Unit>()
+        val config = PeerConnection.RTCConfiguration(
+            listOf(PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer())
+        ).apply { sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN }
+
+        val observer = object : PeerConnection.Observer {
+            override fun onSignalingChange(s: PeerConnection.SignalingState) {}
+            override fun onIceConnectionChange(s: PeerConnection.IceConnectionState) {}
+            override fun onIceConnectionReceivingChange(b: Boolean) {}
+            override fun onIceGatheringChange(s: PeerConnection.IceGatheringState) {
+                if (s == PeerConnection.IceGatheringState.COMPLETE) gathered.complete(Unit)
+            }
+            override fun onIceCandidate(c: IceCandidate) {}
+            override fun onIceCandidatesRemoved(c: Array<out IceCandidate>) {}
+            override fun onAddStream(s: MediaStream) {}
+            override fun onRemoveStream(s: MediaStream) {}
+            override fun onDataChannel(c: DataChannel) {}
+            override fun onRenegotiationNeeded() {}
+            override fun onConnectionChange(s: PeerConnection.PeerConnectionState) = onConnectionState(s)
+        }
+        val pc = factory.createPeerConnection(config, observer) ?: error("Could not create peer connection")
+        this.pc = pc
+
+        pc.addTrack(track, listOf("sstreamer"))
+
+        val ch = pc.createDataChannel("transcript", DataChannel.Init())
+        channel = ch
+        ch.registerObserver(object : DataChannel.Observer {
+            override fun onBufferedAmountChange(previous: Long) {}
+            override fun onStateChange() {}
+            override fun onMessage(buffer: DataChannel.Buffer) {
+                val bytes = ByteArray(buffer.data.remaining())
+                buffer.data.get(bytes)
+                runCatching { JSONObject(String(bytes, StandardCharsets.UTF_8)) }
+                    .onSuccess(onMessage)
+            }
+        })
+
+        val offer = pc.createOfferAwait(MediaConstraints())
+        pc.setLocalAwait(offer)
+        // Wait for ICE gathering so the SDP carries all candidates (no trickle ICE needed).
+        withTimeoutOrNull(4000) { gathered.await() }
+
+        val local = pc.localDescription
+        val answer = postOffer(local.description, "offer")
+        pc.setRemoteAwait(SessionDescription(SessionDescription.Type.ANSWER, answer))
+    }
+
+    fun close() {
+        runCatching { channel?.close() }
+        runCatching { channel?.dispose() }
+        runCatching { pc?.close() }
+        runCatching { pc?.dispose() }
+        runCatching { track?.dispose() }
+        runCatching { factory?.dispose() }
+        runCatching { adm?.release() }
+        channel = null; pc = null; track = null; factory = null; adm = null
+    }
+
+    private suspend fun postOffer(sdp: String, type: String): String = withContext(Dispatchers.IO) {
+        val body = JSONObject().put("sdp", sdp).put("type", type).put("token", token).toString()
+        val req = Request.Builder()
+            .url(baseUrl.trimEnd('/') + "/offer")
+            .post(body.toRequestBody("application/json".toMediaType()))
+            .build()
+        http.newCall(req).execute().use { resp ->
+            val text = resp.body.string()
+            when {
+                resp.code == 401 -> error("Wrong token")
+                !resp.isSuccessful -> error("Server error ${resp.code}")
+                else -> JSONObject(text).getString("sdp")
+            }
+        }
+    }
+
+    private fun rms(pcm: ByteArray): Float {
+        var sum = 0.0
+        var n = 0
+        var i = 0
+        while (i + 1 < pcm.size) {
+            val s = ((pcm[i + 1].toInt() shl 8) or (pcm[i].toInt() and 0xFF)).toShort().toInt()
+            sum += s.toDouble() * s
+            n++
+            i += 2
+        }
+        if (n == 0) return 0f
+        val r = sqrt(sum / n) / 32768.0
+        // perceptual-ish scaling into 0..1
+        return (r * 6).coerceIn(0.0, 1.0).toFloat()
+    }
+
+    companion object {
+        private val http = OkHttpClient.Builder()
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .build()
+
+        suspend fun health(baseUrl: String): String = withContext(Dispatchers.IO) {
+            val req = Request.Builder().url(baseUrl.trimEnd('/') + "/health").build()
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) error("HTTP ${resp.code}")
+                val j = JSONObject(resp.body.string())
+                "${j.optString("backend")} · ${j.optInt("sessions")} active"
+            }
+        }
+    }
+}
+
+private class Sdp(private val onOk: (SessionDescription?) -> Unit, private val onFail: (String) -> Unit) : SdpObserver {
+    override fun onCreateSuccess(d: SessionDescription) = onOk(d)
+    override fun onSetSuccess() = onOk(null)
+    override fun onCreateFailure(e: String) = onFail(e)
+    override fun onSetFailure(e: String) = onFail(e)
+}
+
+private suspend fun PeerConnection.createOfferAwait(c: MediaConstraints): SessionDescription =
+    suspendCancellableCoroutine { k ->
+        createOffer(Sdp({ k.resume(it!!) }, { k.resumeWithException(IllegalStateException(it)) }), c)
+    }
+
+private suspend fun PeerConnection.setLocalAwait(d: SessionDescription) =
+    suspendCancellableCoroutine<Unit> { k ->
+        setLocalDescription(Sdp({ k.resume(Unit) }, { k.resumeWithException(IllegalStateException(it)) }), d)
+    }
+
+private suspend fun PeerConnection.setRemoteAwait(d: SessionDescription) =
+    suspendCancellableCoroutine<Unit> { k ->
+        setRemoteDescription(Sdp({ k.resume(Unit) }, { k.resumeWithException(IllegalStateException(it)) }), d)
+    }

@@ -1,0 +1,18 @@
+[Unit]
+Description=sstreamer WebRTC audio transcription server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=sstreamer
+Group=sstreamer
+WorkingDirectory=/opt/sstreamer
+EnvironmentFile=/opt/sstreamer/.env
+ExecStart=/opt/sstreamer/.venv/bin/python -m sstreamer -c /opt/sstreamer/config.toml
+Restart=always
+RestartSec=3
+# sstreamer is CPU heavy; keep the rest of the box responsive
+Nice=5
+
+[Install]
+WantedBy=multi-user.target
