@@ -125,7 +125,7 @@ class SessionsScreen(Screen):
         t.add_column("Length", key="len", width=8)
         t.add_column("Models", key="models", width=18)
         t.add_column("Chunks", key="chunks", width=6)
-        t.add_column("Text", key="text")
+        t.add_column("Text", key="text", width=80)
         t.focus()
         self.set_interval(3, self.action_refresh)
         self.call_after_refresh(self.action_refresh)
