@@ -46,8 +46,13 @@ class ModelRunner:
 
 class Session:
     def __init__(self, session_id: str, cfg: Config, runners: list[ModelRunner],
-                 store: TranscriptStore, recorder=None):
+                 store: TranscriptStore, recorder=None, name: str = ""):
         self.id = session_id
+        self.name = name  # device name given by the phone
+        self.started = time.time()
+        self.listeners: set[asyncio.Queue] = set()  # read-only watchers (see /sessions/<id>/watch)
+        self.ended = False
+        self._done_sent = False
         self.runners = runners
         # live interim text comes from the first selected model that supports it
         self.partial_runner = next((r for r in runners if getattr(r.rec, "supports_partials", True)), None)
@@ -77,10 +82,17 @@ class Session:
 
     # ---- output -------------------------------------------------------
     def _send(self, msg: dict) -> None:
+        msg.setdefault("session", self.id)  # lets the app fetch this chunk's audio later
+        if msg.get("type") == "done":
+            self._done_sent = True
         ch = self.channel
         if ch is not None and ch.readyState == "open":
-            msg.setdefault("session", self.id)  # lets the app fetch this chunk's audio later
             ch.send(json.dumps(msg, ensure_ascii=False))
+        for q in list(self.listeners):  # watchers get everything the phone gets
+            try:
+                q.put_nowait(msg)
+            except asyncio.QueueFull:
+                self.listeners.discard(q)  # too slow: drop it, it can reconnect and replay
 
     def _is_phantom(self, text: str) -> bool:
         t = text.lower()
@@ -217,6 +229,17 @@ class Session:
         if self.recorder is not None:
             self.recorder.close()
             self.recorder = None
+
+    def close_listeners(self) -> None:
+        """The session is over: make sure watchers see "done" and let their streams end."""
+        if not self._done_sent:
+            self._send({"type": "done"})
+        self.ended = True
+        for q in list(self.listeners):
+            try:
+                q.put_nowait(None)
+            except asyncio.QueueFull:
+                pass  # the watcher notices `ended` on its next keep-alive
 
     def send_done(self) -> None:
         """Tell the app that every result of this session has been sent."""

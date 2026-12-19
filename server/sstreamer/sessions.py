@@ -51,6 +51,20 @@ def _read_records(path: Path) -> list[dict]:
     return out
 
 
+def read_records(directory: Path, sid: str) -> list[dict]:
+    """The stored final results of a session, in the order they were written."""
+    jsonl = next((p for p in files(directory, sid) if p.suffix == ".jsonl"), None)
+    return _read_records(jsonl) if jsonl else []
+
+
+def _meta(fs: list[Path]) -> dict:
+    p = next((p for p in fs if p.name.endswith(".meta.json")), None)
+    try:
+        return json.loads(p.read_text(encoding="utf-8")) if p else {}
+    except (OSError, ValueError):
+        return {}
+
+
 def summary(directory: Path, sid: str, records: list[dict] | None = None) -> dict | None:
     fs = files(directory, sid)
     if not fs:
@@ -65,6 +79,7 @@ def summary(directory: Path, sid: str, records: list[dict] | None = None) -> dic
     texts = [r["text"] for r in records if r.get("text")]
     return {
         "id": sid,
+        "name": str(_meta(fs).get("name", "")),
         "started": started.isoformat(timespec="seconds"),  # server local time, as in the file name
         "started_ts": int(started.timestamp()),  # the same moment as a Unix time (zone-independent)
         "duration": round(max(0, wav.stat().st_size - HEADER) / 2 / 16000, 1) if wav else None,

@@ -14,6 +14,11 @@ class TranscriptStore:
         self.jsonl = base.with_suffix(".jsonl")
         self.base = base
         self.wav = base.with_suffix(".wav")
+        self.meta = base.with_name(base.name + ".meta.json")
+
+    def write_meta(self, meta: dict) -> None:
+        """Who recorded this session (device name, models); survives after the session ends."""
+        self.meta.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
 
     def append(self, record: dict) -> None:
         with open(self.jsonl, "a", encoding="utf-8") as f:

@@ -21,6 +21,7 @@ async def main() -> None:
     ap.add_argument("file")
     ap.add_argument("--tail", type=float, default=4.0, help="seconds to wait after the file ends")
     ap.add_argument("--models", default="", help="comma separated, e.g. parakeet,whisper (default: server default)")
+    ap.add_argument("--name", default="", help="device name to announce, like the app's setting")
     ap.add_argument("--stop", action="store_true", help="end with a graceful stop instead of waiting --tail seconds")
     a = ap.parse_args()
 
@@ -46,6 +47,7 @@ async def main() -> None:
         async with http.post(a.url.rstrip("/") + "/offer", json={
             "sdp": pc.localDescription.sdp, "type": pc.localDescription.type, "token": a.token,
             **({"models": a.models.split(",")} if a.models else {}),
+            **({"name": a.name} if a.name else {}),
         }) as r:
             if r.status != 200:
                 raise SystemExit(f"signaling failed: {r.status} {await r.text()}")

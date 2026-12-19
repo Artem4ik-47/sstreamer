@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import hmac
+import json
 import logging
 import re
 import time
@@ -50,7 +51,8 @@ def build_app(cfg: config_mod.Config) -> web.Application:
         if unknown:
             return web.json_response({"error": f"model not available: {', '.join(unknown)}",
                                       "available": list(recs)}, status=400)
-        answer = await peers.handle_offer(sdp, type_, models)
+        name = "".join(c for c in str(body.get("name") or "") if c.isprintable()).strip()[:40]
+        answer = await peers.handle_offer(sdp, type_, models, name)
         return web.json_response({"sdp": answer.sdp, "type": answer.type})
 
     transcripts = cfg.path(cfg.get("server", "transcripts_dir", "transcripts"))
@@ -132,6 +134,63 @@ def build_app(cfg: config_mod.Config) -> web.Application:
         d["live"] = sid in peers.sessions
         return web.json_response(d)
 
+    async def watch(request: web.Request) -> web.StreamResponse:
+        """Read-only live view of one session: NDJSON, one message per line (see README)."""
+        if not authorized(request):
+            return web.json_response({"error": "unauthorized"}, status=401)
+        sid = request.match_info["sid"]
+        loop = asyncio.get_running_loop()
+        live = peers.sessions.get(sid) if sess.valid_sid(sid) else None
+        info = await loop.run_in_executor(None, sess.summary, transcripts, sid) if sess.valid_sid(sid) else None
+        if live is None and info is None:
+            return web.json_response({"error": "not found"}, status=404)
+
+        q: asyncio.Queue | None = None
+        if live is not None:  # subscribe first, then read the file, so no message falls in between
+            q = asyncio.Queue(maxsize=2000)
+            live.listeners.add(q)
+        resp = web.StreamResponse(headers={"Content-Type": "application/x-ndjson", "Cache-Control": "no-cache",
+                                           "X-Accel-Buffering": "no"})
+        try:
+            await resp.prepare(request)
+
+            async def emit(obj: dict) -> None:
+                await resp.write((json.dumps(obj, ensure_ascii=False) + "\n").encode())
+
+            await emit({"type": "hello", "session": sid,
+                        "name": live.name if live else (info or {}).get("name", ""),
+                        "started_ts": int(live.started) if live else (info or {}).get("started_ts", 0),
+                        "models": [r.name for r in live.runners] if live else (info or {}).get("models", []),
+                        "live": live is not None})
+            sent = set()
+            for r in await loop.run_in_executor(None, sess.read_records, transcripts, sid):
+                sent.add((r.get("model"), r.get("seg")))
+                await emit({**r, "session": sid})
+            if q is None:
+                await emit({"type": "done", "session": sid})
+                return resp
+            while True:
+                try:
+                    msg = await asyncio.wait_for(q.get(), 15)
+                except asyncio.TimeoutError:
+                    await resp.write(b"\n")  # keep-alive; also the way we notice a dead client
+                    if live.ended or q not in live.listeners:
+                        break
+                    continue
+                if msg is None:
+                    break
+                if msg.get("type") == "final" and (msg.get("model"), msg.get("seg")) in sent:
+                    continue  # already replayed from the file
+                await emit(msg)
+                if msg.get("type") == "done":
+                    break
+        except (ConnectionResetError, asyncio.CancelledError):
+            pass
+        finally:
+            if live is not None and q is not None:
+                live.listeners.discard(q)
+        return resp
+
     async def session_delete(request: web.Request) -> web.Response:
         if not authorized(request):
             return web.json_response({"error": "unauthorized"}, status=401)
@@ -153,6 +212,7 @@ def build_app(cfg: config_mod.Config) -> web.Application:
     app.router.add_get("/audio/{sid}", audio)
     app.router.add_get("/sessions", sessions_list)
     app.router.add_get("/sessions/{sid}", session_get)
+    app.router.add_get("/sessions/{sid}/watch", watch)
     app.router.add_delete("/sessions/{sid}", session_delete)
     app.on_shutdown.append(on_shutdown)
     return app
