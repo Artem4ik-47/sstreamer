@@ -59,7 +59,8 @@ uv --version
 
 ### Step 1 – get the code and run the installer
 
-Pick a folder for the app (here `/opt/sstreamer`) and a user to run it. On SELinux systems
+Pick a folder for the app (here `/opt/sstreamer`) and a user to run it. Below, **`SERVER_DIR`**
+means the folder that contains `install.sh` — with these commands `/opt/sstreamer/repo/server`. On SELinux systems
 (Fedora, RHEL) keep it under `/opt`, not `/home`, or the service may be refused execution.
 
 ```bash
@@ -85,7 +86,7 @@ below), `--upgrade-deps` (upgrade all Python packages), `--help`.
 ### Step 2 – try it by hand
 
 ```bash
-cd /opt/sstreamer/repo/server
+cd /opt/sstreamer/repo/server   # your SERVER_DIR
 sudo -u sstreamer bash -c 'set -a; . ./.env; set +a; exec .venv/bin/python -m sstreamer'
 ```
 
@@ -129,10 +130,31 @@ Without systemd, run the command from step 2 in `tmux`/`screen` or with your ini
 
 ### Update (code and models)
 
+Work in the **`server` folder of your installation** (below `SERVER_DIR`; with the layout of step 1
+that is `/opt/sstreamer/repo/server`, and if you copied the files yourself it is the folder that
+holds `install.sh`, `.venv` and `config.toml`).
+
+* **Installed with `git clone` (step 1):**
+
+  ```bash
+  cd /opt/sstreamer/repo && sudo -u sstreamer git pull
+  ```
+
+* **Copied without git** (rsync/scp of the repo's `server/` folder): copy the new files over the
+  old ones, but **keep** `.venv`, `python`, `models`, `.cache`, `transcripts`, `config.toml` and
+  `.env`, for example:
+
+  ```bash
+  rsync -a --exclude /.venv --exclude /python --exclude /models --exclude /.cache \
+    --exclude /transcripts --exclude /config.toml --exclude /.env \
+    server/ you@SERVER:SERVER_DIR/
+  ```
+
+Then, in `SERVER_DIR`, refresh dependencies and models and restart:
+
 ```bash
-cd /opt/sstreamer/repo
-sudo -u sstreamer git pull
-cd server && sudo -u sstreamer env PATH=/usr/local/bin:/usr/bin:/bin bash install.sh
+cd SERVER_DIR
+sudo -u sstreamer env PATH=/usr/local/bin:/usr/bin:/bin bash install.sh
 sudo systemctl restart sstreamer
 ```
 
@@ -150,7 +172,7 @@ appear in `config.example.toml` — compare it with your `config.toml` after an 
 | Stop / start / restart | `sudo systemctl stop\|start\|restart sstreamer` |
 | Don't start at boot / start at boot | `sudo systemctl disable --now sstreamer` / `sudo systemctl enable --now sstreamer` |
 | Live logs | `journalctl -u sstreamer -f` |
-| Show the token | `sudo cat /opt/sstreamer/repo/server/.env` |
+| Show the token | `sudo cat SERVER_DIR/.env` (the `.env` file next to `install.sh`) |
 | Change the token | edit `.env` in the `server` folder, then restart the service |
 
 ### Configuration
