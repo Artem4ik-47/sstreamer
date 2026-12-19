@@ -36,6 +36,8 @@ data class StreamUiState(
     val partial: String = "",
     val level: Float = 0f,
     val liveSince: Long = 0L,
+    /** Server id of the current (or last) session, once the server has told us. */
+    val lastSession: String? = null,
 )
 
 /** Process-wide state shared between [StreamService] and the UI. */
@@ -50,6 +52,7 @@ object StreamRepository {
     fun beginSession(models: List<String>) {
         segIds.clear()
         sessionModels = models
+        _state.update { it.copy(lastSession = null) }
     }
 
     fun setStatus(status: Status, error: String? = null) = _state.update {
@@ -72,6 +75,7 @@ object StreamRepository {
         it.copy(
             items = it.items + TranscriptItem(id, System.currentTimeMillis(), models, chunk = chunk, pending = models.toSet()),
             partial = "",
+            lastSession = chunk?.session ?: it.lastSession,
         )
     }
 
@@ -94,7 +98,8 @@ object StreamRepository {
                 chunk = item.chunk ?: chunk,
             )
         }.filterNot { it.id == id && it.pending.isEmpty() && it.texts.values.all(String::isBlank) }
-        st.copy(items = updated, partial = if (text.isNotBlank()) "" else st.partial)
+        st.copy(items = updated, partial = if (text.isNotBlank()) "" else st.partial,
+            lastSession = chunk?.session ?: st.lastSession)
     }
 
     fun setLevel(level: Float) = _state.update { it.copy(level = level) }

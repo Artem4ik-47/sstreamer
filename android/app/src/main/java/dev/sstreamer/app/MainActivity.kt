@@ -5,7 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
-import dev.sstreamer.app.ui.MainScreen
+import dev.sstreamer.app.ui.AppScreen
 import dev.sstreamer.app.ui.theme.SstreamerTheme
 
 class MainActivity : ComponentActivity() {
@@ -15,7 +15,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            SstreamerTheme { MainScreen(vm) }
+            SstreamerTheme { AppScreen(vm) }
         }
     }
 }

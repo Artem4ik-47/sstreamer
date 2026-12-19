@@ -81,6 +81,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         player.stop()
     }
 
+    fun stopPlayback() = player.stop()
+
+    /** Download the whole audio of a session into Downloads (progress: [SessionDownloads.progress]). */
+    fun downloadSession(sid: String) {
+        val st = settings.value ?: return
+        SessionDownloads.start(getApplication(), st, sid)
+    }
+
     fun start() = StreamService.start(getApplication())
     fun stop() = StreamService.stop(getApplication())
     fun clear() = StreamRepository.clear()

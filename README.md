@@ -198,6 +198,10 @@ In `server/transcripts/`, these files are written per streaming session, named
   automatically. The app's Play/Download buttons fetch chunks from it with
   `GET /audio/<session>?start=<s>&end=<s>` (needs the `Authorization: Bearer <token>` header).
 
+The app also uses these endpoints (all with the `Authorization: Bearer <token>` header):
+`GET /sessions` (list), `GET /sessions/<id>` (transcript), `GET /audio/<id>` (whole WAV, without
+`start`/`end`) and `DELETE /sessions/<id>` (409 while the session is recording).
+
 ### Uninstall
 ```bash
 sudo systemctl disable --now sstreamer
@@ -260,6 +264,27 @@ The audio is cut from the session recording on the server, so it needs `[recordi
 server received it**, with ~0.15 s of padding on each side. Note that playing a chunk through the
 phone's speaker while it is still streaming is picked up by the microphone and ends up in the live
 recording and transcript.
+
+### The Recordings tab and downloading a whole session
+The bottom bar has two tabs: **Live** and **Recordings**.
+
+* **Recordings** lists every session stored on the server you set up (newest first): date and time,
+  length, size, models, number of chunks and the first line of text. Pull down or tap ⟳ to refresh.
+  The session that is recording right now has a red **LIVE** badge.
+* **Tap a session** to read its whole transcript (one card per chunk, with the same Play and
+  Download buttons as on the Live tab). The top bar has refresh, **copy text**, **download whole
+  audio** and **delete**.
+* **Download** (on a card or in the detail view) saves the whole session as one WAV file in
+  **Downloads/sstreamer/**, with a progress ring. It is the 16 kHz mono recording as received,
+  about **115 MB per hour**. The download continues if you switch tabs.
+* **Delete** asks for confirmation and then removes the session's audio and transcripts from the
+  server **for good**. A session that is still recording cannot be deleted.
+* On the **Live** tab a **download icon in the top bar** saves the whole audio of the current session
+  (while recording: everything recorded so far) or of the last one after you stop. It appears once
+  the server has sent the first chunk.
+
+Both need `[recording] enabled = true` for audio (transcripts are listed either way). Update the
+server (see "Update") before using the new app, otherwise the tab says the server is too old.
 
 ### The "Voice processing" switch
 * **Off (default):** raw microphone. Use this to transcribe **sound that plays from the phone

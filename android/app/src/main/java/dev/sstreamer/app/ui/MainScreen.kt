@@ -19,6 +19,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -85,6 +86,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.sstreamer.app.MainViewModel
 import dev.sstreamer.app.Phase
+import dev.sstreamer.app.SessionDownloads
 import dev.sstreamer.app.PlaybackState
 import dev.sstreamer.app.Settings
 import dev.sstreamer.app.Status
@@ -104,6 +106,7 @@ fun MainScreen(vm: MainViewModel) {
     val available by vm.availableModels.collectAsStateWithLifecycle()
     val recordingAvailable by vm.recordingAvailable.collectAsStateWithLifecycle()
     val playback by vm.playback.collectAsStateWithLifecycle()
+    val sessionProgress by SessionDownloads.progress.collectAsStateWithLifecycle()
     val downloading by vm.downloading.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -117,6 +120,7 @@ fun MainScreen(vm: MainViewModel) {
     }
     LaunchedEffect(settings?.url) { settings?.url?.let { vm.refreshModels(it) } }
     LaunchedEffect(Unit) { vm.messages.collect { snackbar.showSnackbar(it) } }
+    LaunchedEffect(Unit) { SessionDownloads.messages.collect { snackbar.showSnackbar(it) } }
     LaunchedEffect(state.error) {
         state.error?.let { snackbar.showSnackbar(it) }
     }
@@ -147,10 +151,14 @@ fun MainScreen(vm: MainViewModel) {
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surface,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),  // the bottom bar of AppScreen takes care of the insets
         topBar = {
             CenterAlignedTopAppBar(
                 title = { Text("sstreamer") },
                 actions = {
+                    state.lastSession?.takeIf { recordingAvailable != false }?.let { sid ->
+                        DownloadButton(sessionProgress[sid]) { vm.downloadSession(sid) }
+                    }
                     IconButton(onClick = { showSettings = true }) {
                         Icon(Icons.Rounded.Settings, contentDescription = "Settings")
                     }
@@ -295,7 +303,7 @@ private fun TranscriptList(
     }
 }
 
-private fun modelLabel(model: String) = when (model) {
+internal fun modelLabel(model: String) = when (model) {
     "parakeet" -> "Parakeet"
     "whisper" -> "Whisper"
     else -> model.replaceFirstChar { it.uppercase() }
@@ -303,7 +311,7 @@ private fun modelLabel(model: String) = when (model) {
 
 private fun tookLabel(seconds: Double?) = seconds?.let { "%.1f s".format(it) }
 
-private fun exportText(items: List<TranscriptItem>): String = items.joinToString("\n\n") { item ->
+internal fun exportText(items: List<TranscriptItem>): String = items.joinToString("\n\n") { item ->
     val rows = item.models.mapNotNull { m -> item.texts[m]?.takeIf(String::isNotBlank)?.let { m to it } }
     if (item.models.size > 1) rows.joinToString("\n") { (m, t) -> "[${modelLabel(m)}] $t" }
     else rows.joinToString("\n") { it.second }
@@ -311,7 +319,7 @@ private fun exportText(items: List<TranscriptItem>): String = items.joinToString
 
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
-private fun TranscriptCard(
+internal fun TranscriptCard(
     item: TranscriptItem, showAudio: Boolean, phase: Phase, downloading: Boolean,
     onPlay: () -> Unit, onDownload: () -> Unit,
 ) {
