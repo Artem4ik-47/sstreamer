@@ -199,8 +199,12 @@ In `server/transcripts/`, these files are written per streaming session, named
   `GET /audio/<session>?start=<s>&end=<s>` (needs the `Authorization: Bearer <token>` header).
 
 The app also uses these endpoints (all with the `Authorization: Bearer <token>` header):
-`GET /sessions` (list), `GET /sessions/<id>` (transcript), `GET /audio/<id>` (whole WAV, without
-`start`/`end`) and `DELETE /sessions/<id>` (409 while the session is recording).
+`GET /sessions` (list, with the device `name`), `GET /sessions/<id>` (transcript), `GET /audio/<id>`
+(whole WAV, without `start`/`end`) and `DELETE /sessions/<id>` (409 while the session is recording).
+`GET /sessions/<id>/watch` streams a session read-only for the PC app (below): one JSON message per
+line, first `hello`, then the results so far, then live `segment`/`partial`/`final` messages, and
+`done` at the end (a finished session is replayed). The device name is stored next to the session in
+`<time>_<id>.meta.json`.
 
 ### Uninstall
 ```bash
@@ -239,6 +243,8 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 1. Open **sstreamer**; the settings sheet opens on first launch (or tap ⚙).
 2. **Server URL:** `http://SERVER_IP:8080` — the address printed by the installer.
 3. **Access token:** the token from the installer / `server/.env`.
+   Optionally set a **Device name** (default: the phone's model). It shows in the Recordings list
+   and to PCs that watch this phone, which helps when several phones record at the same time.
 4. Tap **Test connection** — it should say `Connected: parakeet + whisper · 0 active`.
 5. Choose the **Recognition model**: **Parakeet** (fast, live text), **Whisper** (more accurate,
    slower) or **Both** (each utterance shows both results). Options the server doesn't have are
@@ -301,6 +307,38 @@ server (see "Update") before using the new app, otherwise the tab says the serve
   exactly that sound as "echo".
 * **On:** echo cancellation + noise suppression. Use it when you **speak into the phone**,
   especially in noisy places.
+
+---
+
+## 3. Watch a phone from your PC (terminal app)
+
+`sstreamer-tui` (folder `client/`) is a small terminal app for your computer. It lists the
+sessions on the server, **live ones first**, and shows the text of the one you pick, live and
+**read-only**: it only reads, sends no audio, runs no recognition and can't disturb the phone. Any
+number of PCs can watch the same phone, and it also replays finished sessions.
+
+Install (needs Python 3.10 or newer; this is the PC, not the server):
+
+```bash
+cd sstreamer/client
+python3 -m venv .venv
+.venv/bin/pip install .
+.venv/bin/sstreamer-tui http://SERVER_IP:8080 --token YOUR_TOKEN
+```
+
+After the first successful connection the address and token are remembered in
+`~/.config/sstreamer-tui.toml` (readable by you only), so next time just run `.venv/bin/sstreamer-tui`
+(or put the venv's `bin` folder on your `PATH`). `SSTREAMER_URL` / `SSTREAMER_TOKEN` environment
+variables work too, and with nothing configured the app asks for them. To update it later:
+`git pull` and `.venv/bin/pip install .` again.
+
+| Screen | Keys |
+|---|---|
+| **Sessions** (refreshes every 3 s; `●` = recording now, with the device name) | `↑` `↓` choose, `Enter` open, `r` refresh, `c` change server, `q` quit |
+| **Watching** (backlog first, then live; each chunk shows every model's text, the grey line at the bottom is Parakeet's live guess) | `Esc` / `b` back, `c` copy all text, `s` save a `.txt` in the current folder, `f` follow on/off, `r` reconnect, `q` quit |
+
+The server must be updated first (`/sessions/<id>/watch`, see "Update"). The token travels over plain
+`http://` like in the phone app (see "Security notes").
 
 ---
 

@@ -38,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import dev.sstreamer.app.DEVICE_NAME_MAX
 import dev.sstreamer.app.ModelChoice
 import dev.sstreamer.app.Settings
 
@@ -57,6 +58,7 @@ fun SettingsSheet(
     var showToken by remember { mutableStateOf(false) }
     var voice by remember { mutableStateOf(initial.voiceProcessing) }
     var model by remember { mutableStateOf(initial.model) }
+    var deviceName by remember { mutableStateOf(initial.deviceName) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -100,6 +102,15 @@ fun SettingsSheet(
                         )
                     }
                 },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = deviceName,
+                onValueChange = { deviceName = it.take(DEVICE_NAME_MAX) },
+                label = { Text("Device name") },
+                placeholder = { Text(android.os.Build.MODEL) },
+                supportingText = { Text("Shown in the Recordings list and to PCs that watch this phone") },
+                singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -147,7 +158,7 @@ fun SettingsSheet(
                     modifier = Modifier.weight(1f),
                 ) { Text("Test connection") }
                 Button(
-                    onClick = { onSave(Settings(url.trim(), token.trim(), voice, model)) },
+                    onClick = { onSave(Settings(url.trim(), token.trim(), voice, model, deviceName.trim())) },
                     enabled = url.isNotBlank() && token.isNotBlank(),
                     modifier = Modifier.weight(1f),
                 ) { Text("Save") }

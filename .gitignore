@@ -33,3 +33,7 @@ captures/
 *.hprof
 *.log
 .DS_Store
+
+# Python packaging output
+*.egg-info/
+dist/

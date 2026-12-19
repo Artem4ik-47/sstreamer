@@ -62,6 +62,7 @@ class StreamService : Service() {
                     token = settings.token,
                     voiceProcessing = settings.voiceProcessing,
                     models = settings.model.models,
+                    deviceName = settings.deviceName.ifBlank { android.os.Build.MODEL },
                     onMessage = ::onMessage,
                     onLevel = StreamRepository::setLevel,
                     onConnectionState = ::onConnectionState,

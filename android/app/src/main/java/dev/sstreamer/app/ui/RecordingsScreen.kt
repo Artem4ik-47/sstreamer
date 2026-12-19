@@ -140,7 +140,7 @@ fun RecordingsScreen(main: MainViewModel, vm: RecordingsViewModel) {
                 )
             } else {
                 TopAppBar(
-                    title = { Text(detail?.let { dateTime(it.summary.startedTs) } ?: "Recording") },
+                    title = { Text(detail?.summary?.let { title(it) } ?: "Recording") },
                     navigationIcon = {
                         IconButton(onClick = { main.stopPlayback(); vm.close() }) {
                             Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
@@ -276,7 +276,7 @@ private fun SessionCard(
                     Icon(Icons.Rounded.CheckCircle, contentDescription = "Selected", tint = MaterialTheme.colorScheme.primary)
                     Spacer(Modifier.width(8.dp))
                 }
-                Text(dateTime(s.startedTs), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                Text(title(s), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                 if (s.live) {
                     Surface(shape = CircleShape, color = LiveRed) {
                         Text(
@@ -375,6 +375,10 @@ private fun toItems(d: SessionDetail): List<TranscriptItem> = d.items.map { c: S
 }
 
 private const val DETAIL_ID_BASE = 1_000_000_000L
+
+/** "Device name · date", or just the date for sessions without a name. */
+private fun title(s: SessionSummary): String =
+    if (s.name.isBlank()) dateTime(s.startedTs) else "${s.name} · ${dateTime(s.startedTs)}"
 
 private fun dateTime(ts: Long): String =
     DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(ts * 1000))

@@ -40,6 +40,7 @@ class WebRtcClient(
     private val token: String,
     private val voiceProcessing: Boolean,
     private val models: List<String>,
+    private val deviceName: String,
     private val onMessage: (JSONObject) -> Unit,
     private val onLevel: (Float) -> Unit,
     private val onConnectionState: (PeerConnection.PeerConnectionState) -> Unit,
@@ -155,7 +156,7 @@ class WebRtcClient(
 
     private suspend fun postOffer(sdp: String, type: String): String = withContext(Dispatchers.IO) {
         val body = JSONObject().put("sdp", sdp).put("type", type).put("token", token)
-            .put("models", JSONArray(models)).toString()
+            .put("models", JSONArray(models)).put("name", deviceName).toString()
         val req = Request.Builder()
             .url(baseUrl.trimEnd('/') + "/offer")
             .post(body.toRequestBody("application/json".toMediaType()))

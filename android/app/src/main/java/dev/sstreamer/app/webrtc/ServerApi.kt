@@ -13,6 +13,8 @@ import java.util.concurrent.TimeUnit
 
 data class SessionSummary(
     val id: String,
+    /** Device name the phone announced (blank for older sessions). */
+    val name: String,
     /** Unix time (seconds) when the session started. */
     val startedTs: Long,
     val duration: Double?,
@@ -63,6 +65,7 @@ object ServerApi {
 
     private fun summaryOf(j: JSONObject) = SessionSummary(
         id = j.getString("id"),
+        name = j.optString("name"),
         startedTs = j.optLong("started_ts"),
         duration = if (j.isNull("duration")) null else j.optDouble("duration"),
         size = j.optLong("size"),

@@ -75,11 +75,13 @@ def summary(directory: Path, sid: str, records: list[dict] | None = None) -> dic
     jsonl = next((p for p in fs if p.suffix == ".jsonl"), None)
     if records is None:
         records = _read_records(jsonl) if jsonl else []
-    models = sorted({r.get("model", "asr") for r in records})
+    meta = _meta(fs)
+    # the models chosen for the session (known from its start); else those seen in the results
+    models = list(meta.get("models") or sorted({r.get("model", "asr") for r in records}))
     texts = [r["text"] for r in records if r.get("text")]
     return {
         "id": sid,
-        "name": str(_meta(fs).get("name", "")),
+        "name": str(meta.get("name", "")),
         "started": started.isoformat(timespec="seconds"),  # server local time, as in the file name
         "started_ts": int(started.timestamp()),  # the same moment as a Unix time (zone-independent)
         "duration": round(max(0, wav.stat().st_size - HEADER) / 2 / 16000, 1) if wav else None,

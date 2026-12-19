@@ -24,20 +24,26 @@ data class Settings(
     val token: String = "",
     val voiceProcessing: Boolean = false,
     val model: ModelChoice = ModelChoice.PARAKEET,
+    /** Shown in the Recordings list and to PCs watching this phone; blank = the phone's model name. */
+    val deviceName: String = "",
 ) {
     val isComplete get() = url.isNotBlank() && token.isNotBlank()
 }
+
+const val DEVICE_NAME_MAX = 40
 
 class Prefs(private val context: Context) {
     private val urlKey = stringPreferencesKey("url")
     private val tokenKey = stringPreferencesKey("token")
     private val voiceKey = booleanPreferencesKey("voice_processing")
     private val modelKey = stringPreferencesKey("model_choice")
+    private val nameKey = stringPreferencesKey("device_name")
 
     val flow: Flow<Settings> = context.dataStore.data.map {
         Settings(
             it[urlKey].orEmpty(), it[tokenKey].orEmpty(), it[voiceKey] ?: false,
             ModelChoice.entries.firstOrNull { c -> c.name == it[modelKey] } ?: ModelChoice.PARAKEET,
+            deviceName = it[nameKey].orEmpty(),
         )
     }
 
@@ -47,6 +53,7 @@ class Prefs(private val context: Context) {
             it[tokenKey] = settings.token.trim()
             it[voiceKey] = settings.voiceProcessing
             it[modelKey] = settings.model.name
+            it[nameKey] = settings.deviceName.trim().take(DEVICE_NAME_MAX)
         }
     }
 }
