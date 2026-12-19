@@ -11,11 +11,18 @@ Android app (Kotlin, Compose, Material 3)          Server (Python, aiortc)
                                                     └▶ transcripts/<time>_<session>.{wav,jsonl,txt}
 ```
 
-* **Models:** NVIDIA Parakeet-TDT 0.6B v3 (default; Russian, English and 23 more European
-  languages; fast on CPU and does not invent text on silence) or faster-whisper `large-v3-turbo`
-  (switchable in the config, but about 3× slower than real time on a small VPS).
+* **Two models, chosen in the app** (Parakeet, Whisper, or both at once):
+  * **Parakeet-TDT 0.6B v3** — Russian, English and 23 more European languages. Very fast
+    (about 20× faster than real time), gives live partial text, never invents text on silence, but
+    makes more mistakes on difficult audio.
+  * **Whisper `large-v3-turbo`** (faster-whisper) — noticeably more accurate on noisy/far-field
+    recordings such as lectures, but slower: about 10 s of decoding per utterance, so its text
+    arrives a few seconds after Parakeet's.
+  * **Both:** every utterance gets one card with the Parakeet and Whisper results stacked, so you
+    can compare them.
 * **Silero VAD** cuts the stream into utterances; only speech reaches the model.
-* **Saved on the server:** the full audio (`.wav`), plus the transcript as `.txt` and `.jsonl`.
+* **Saved on the server:** the full audio (`.wav`), plus one transcript per model (`.parakeet.txt`,
+  `.whisper.txt`) and a combined `.jsonl`.
 
 ---
 
@@ -28,8 +35,10 @@ done by hand in the steps below.
 
 ### Prerequisites
 
-* A Linux server with a **public IP**, **≥ 4 GB RAM** (Parakeet uses ~1.1 GB, Whisper about
-  2 GB), ~2 GB free disk (+ ~2 GB if you add Whisper) and a few CPU cores. No GPU needed.
+* A Linux server with a **public IP**, no GPU. Sizing: Parakeet alone needs ~1.5 GB RAM, ~2 GB
+  disk and 4+ cores; with Whisper add ~2.5 GB RAM, ~2 GB disk and 16 cores. The default config loads
+  both models (tested on 48 vCPU / 31 GB); on a server with fewer than 16 cores the installer enables
+  Parakeet only.
   Tested on Fedora 44 (12 vCPU).
 * Outbound internet on the server: GitHub (code and models), PyPI, and Hugging Face for Whisper.
 * These programs: **`git`, `curl`, `tar`, `bzip2`** and **[`uv`](https://docs.astral.sh/uv/)**.
@@ -82,7 +91,7 @@ sudo -u sstreamer bash -c 'set -a; . ./.env; set +a; exec .venv/bin/python -m ss
 ```
 
 In a second terminal: `curl http://127.0.0.1:8080/health` should return
-`{"status": "ok", "backend": "parakeet-tdt-0.6b-v3", ...}`. Stop it with Ctrl+C.
+`{"status": "ok", "models": ["parakeet", "whisper"], ...}`. Stop it with Ctrl+C.
 
 ### Step 3 – open the network ports
 
@@ -130,7 +139,7 @@ sudo systemctl restart sstreamer
 
 Running `install.sh` again refreshes the dependencies and **checks the model files against the
 upstream copies**: the Parakeet model and Silero VAD are re-downloaded only if the published file
-changed, and the Whisper model is refreshed from Hugging Face when that backend is configured.
+changed, and the Whisper model is refreshed from Hugging Face when `whisper` is in `asr.enabled`.
 Your `config.toml`, token, transcripts and recordings are never touched. New default settings
 appear in `config.example.toml` — compare it with your `config.toml` after an update.
 
@@ -152,9 +161,14 @@ appear in `config.example.toml` — compare it with your `config.toml` after an 
 [server]
 port = 8080
 [asr]
-backend = "parakeet"        # or "whisper"
-num_threads = 8
+enabled = ["parakeet", "whisper"]   # models loaded at startup (the app picks per session)
+default_models = ["parakeet"]       # used by clients that don't choose
 normalize = true            # boost quiet speech before recognition
+[asr.parakeet]
+num_threads = 12            # CPU threads per decode
+[asr.whisper]
+num_threads = 16
+beam_size = 5
 [vad]
 threshold = 0.35            # lower = more sensitive, higher = fewer false triggers
 [stream]
@@ -163,18 +177,24 @@ partial_interval = 1.0      # seconds between live "partial" results, 0 = off
 enabled = true              # save the full audio as .wav
 ```
 
-**Switch the model:** run the installer once with `--whisper`, set `backend = "whisper"`, restart
-the service. Set it back to `"parakeet"` to return. Whisper is about 3× slower than real time on
-a small CPU, so Parakeet is the practical choice. Whisper's hallucination guards (VAD filter, no
-`condition_on_previous_text`, probability thresholds, a phantom-phrase filter) are enabled and
-configurable under `[asr.whisper]` and `asr.phantom_phrases`.
+**Models and threads:** `enabled` lists the models the server loads (remove `"whisper"` to save
+RAM/CPU; if you add it later, run `install.sh` again so it installs faster-whisper and downloads the
+model). Each model has its own worker, so Parakeet and Whisper decode in parallel and a slow Whisper
+never delays Parakeet. The thread counts were measured on a 48 vCPU server (15 s segments):
+Parakeet needed 47 s with 8 threads, 41 s with 12 and 38 s with 16 for the same audio, so 12 is the
+sweet spot; Whisper needed 244 s with 8 threads and 173 s with 16. On a smaller server lower these
+numbers so that Parakeet threads + Whisper threads ≤ your core count.
+Whisper's hallucination guards (VAD filter, no `condition_on_previous_text`, probability
+thresholds, a phantom-phrase filter) are enabled and configurable under `[asr.whisper]` and
+`asr.phantom_phrases`.
 
 ### Where the results are
 In `server/transcripts/`, three files per streaming session, named
 `<YYYYMMDD_HHMMSS>_<session-id>`:
 
-* `.txt` — one recognized utterance per line;
-* `.jsonl` — the same with `lang`, `start`/`end` seconds from the session start and a Unix `ts`;
+* `.parakeet.txt`, `.whisper.txt` — one recognized utterance per line, one file per model used;
+* `.jsonl` — every result of every model with `model`, `seg` (utterance number, the same for both
+  models), `lang`, `start`/`end` seconds from the session start and a Unix `ts`;
 * `.wav` — the full received audio, 16 kHz mono (~115 MB per hour). Nothing is deleted
   automatically.
 
@@ -215,9 +235,13 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 1. Open **sstreamer**; the settings sheet opens on first launch (or tap ⚙).
 2. **Server URL:** `http://SERVER_IP:8080` — the address printed by the installer.
 3. **Access token:** the token from the installer / `server/.env`.
-4. Tap **Test connection** — it should say `Connected: parakeet-tdt-0.6b-v3 · 0 active`. Then **Save**.
-5. Tap the big **mic** button, allow the **microphone** and **notification** permissions, and talk.
-   Grey italic text is the live guess; a card appears when you pause. Tap the button again to stop.
+4. Tap **Test connection** — it should say `Connected: parakeet + whisper · 0 active`.
+5. Choose the **Recognition model**: **Parakeet** (fast, live text), **Whisper** (more accurate,
+   slower) or **Both** (each utterance shows both results). Options the server doesn't have are
+   greyed out. Then **Save**. You can change this before every recording.
+6. Tap the big **mic** button, allow the **microphone** and **notification** permissions, and talk.
+   Grey italic text is Parakeet's live guess; a card appears when you pause, and Whisper's text
+   fills in under "Transcribing…" a few seconds later. Tap the button again to stop.
 
 Streaming runs in a foreground service (you'll see a notification), so it keeps going with the
 screen off. Menu (⋮): copy all text, clear the list.
@@ -240,7 +264,7 @@ screen off. Menu (⋮): copy all text, clear the list.
 | Stuck on *Connecting…* then disconnects | UDP is blocked → allow inbound UDP on the server and provider firewall (step 3) |
 | Connected, but no text | Listen to the newest `.wav` in `server/transcripts/`; look at `journalctl -u sstreamer \| grep "input level"` (a very low `rms` or `vad speech 0%` means the phone sends silence/too quiet). Try the *Voice processing* switch the other way |
 | Text appears late | Normal: the final text arrives after a ~0.6 s pause; grey "partial" text is the live guess |
-| Whisper is very slow | Expected on a small CPU; use `parakeet` |
+| Whisper text arrives late | Normal: Whisper needs ~10 s per utterance even on 16 threads. Use Parakeet for live reading and Whisper for accuracy, or re-read the saved `.whisper.txt` afterwards |
 | Installer fails to download models | Check outbound access to `github.com`; just run it again |
 | Service fails with `status=203/EXEC` or *permission denied* | SELinux: install under `/opt`, not `/home`; make sure the service user owns the folder |
 

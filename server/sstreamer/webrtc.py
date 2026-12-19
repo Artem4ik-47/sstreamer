@@ -14,28 +14,31 @@ from aiortc.mediastreams import MediaStreamError
 from .asr.base import SAMPLE_RATE, Recognizer
 from .config import Config
 from .recorder import WavRecorder
-from .session import Session
+from .session import ModelRunner, Session
 from .store import TranscriptStore
 
 log = logging.getLogger(__name__)
 
 
 class PeerManager:
-    def __init__(self, cfg: Config, recognizer: Recognizer):
+    def __init__(self, cfg: Config, recognizers: dict[str, Recognizer]):
         self.cfg = cfg
-        self.rec = recognizer
-        # one decode at a time: keeps latency predictable on a shared CPU
-        self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="asr")
+        # one worker per model: a model decodes one segment at a time (its threads are
+        # configured per model), while different models run in parallel
+        self.runners = {
+            name: ModelRunner(name, rec, ThreadPoolExecutor(max_workers=1, thread_name_prefix=f"asr-{name}"))
+            for name, rec in recognizers.items()
+        }
         self.pcs: set[RTCPeerConnection] = set()
 
-    async def handle_offer(self, sdp: str, type_: str) -> RTCSessionDescription:
+    async def handle_offer(self, sdp: str, type_: str, models: list[str]) -> RTCSessionDescription:
         sid = uuid.uuid4().hex[:8]
         pc = RTCPeerConnection()
         self.pcs.add(pc)
         store = TranscriptStore(self.cfg.path(self.cfg.get("server", "transcripts_dir", "transcripts")), sid)
         recorder = WavRecorder(store.wav) if self.cfg.get("recording", "enabled", True) else None
-        session = Session(sid, self.cfg, self.rec, self.executor, store, recorder)
-        log.info("[%s] new session", sid)
+        session = Session(sid, self.cfg, [self.runners[m] for m in models], store, recorder)
+        log.info("[%s] new session, models: %s", sid, ", ".join(models))
 
         @pc.on("datachannel")
         def on_datachannel(channel):
@@ -82,4 +85,5 @@ class PeerManager:
     async def shutdown(self) -> None:
         await asyncio.gather(*(pc.close() for pc in list(self.pcs)), return_exceptions=True)
         self.pcs.clear()
-        self.executor.shutdown(wait=False)
+        for r in self.runners.values():
+            r.executor.shutdown(wait=False)

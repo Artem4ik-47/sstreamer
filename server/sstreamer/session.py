@@ -7,6 +7,7 @@ import logging
 import math
 import time
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 
 import numpy as np
 import sherpa_onnx
@@ -35,12 +36,21 @@ def make_vad(cfg: Config) -> sherpa_onnx.VoiceActivityDetector:
     return sherpa_onnx.VoiceActivityDetector(c, buffer_size_in_seconds=60)
 
 
+@dataclass
+class ModelRunner:
+    """A loaded model plus the single-worker executor that runs its decodes."""
+    name: str
+    rec: Recognizer
+    executor: ThreadPoolExecutor
+
+
 class Session:
-    def __init__(self, session_id: str, cfg: Config, recognizer: Recognizer,
-                 executor: ThreadPoolExecutor, store: TranscriptStore, recorder=None):
+    def __init__(self, session_id: str, cfg: Config, runners: list[ModelRunner],
+                 store: TranscriptStore, recorder=None):
         self.id = session_id
-        self.rec = recognizer
-        self.executor = executor
+        self.runners = runners
+        # live interim text comes from the first selected model that supports it
+        self.partial_runner = next((r for r in runners if getattr(r.rec, "supports_partials", True)), None)
         self.store = store
         self.recorder = recorder
         self.normalize = bool(cfg.get("asr", "normalize", True))
@@ -51,7 +61,7 @@ class Session:
         self.vad = make_vad(cfg)
         self.phantoms = [p.lower() for p in cfg.get("asr", "phantom_phrases", [])]
         self.partial_interval = float(cfg.get("stream", "partial_interval", 1.0))
-        if not getattr(recognizer, "supports_partials", True):
+        if self.partial_runner is None:
             self.partial_interval = 0.0
         self.channel = None
         self._pending = np.zeros(0, dtype=np.float32)  # not yet fed to VAD
@@ -60,7 +70,8 @@ class Session:
         self._partial_busy = False
         self._last_partial = 0.0
         self._tasks: set[asyncio.Task] = set()
-        self._final_chain: asyncio.Future | None = None
+        self._seg = 0  # number of the next speech segment
+        self._chains: dict[str, asyncio.Future] = {}  # keeps finals of each model in order
 
     # ---- output -------------------------------------------------------
     def _send(self, msg: dict) -> None:
@@ -122,7 +133,12 @@ class Session:
             audio = np.array(seg.samples, dtype=np.float32)
             self.vad.pop()
             self._utt = np.zeros(0, dtype=np.float32)
-            self._spawn(self._final(audio, start))
+            seg, self._seg = self._seg, self._seg + 1
+            dur = len(audio) / SAMPLE_RATE
+            self._send({"type": "segment", "seg": seg, "start": round(start, 2),
+                        "end": round(start + dur, 2), "models": [r.name for r in self.runners]})
+            for runner in self.runners:
+                self._spawn(self._final(runner, seg, audio, start))
 
         if (self.partial_interval > 0 and self.vad.is_speech_detected()
                 and not self._partial_busy and len(self._utt) > 0.5 * SAMPLE_RATE
@@ -139,41 +155,46 @@ class Session:
     async def _partial(self, audio: np.ndarray) -> None:
         try:
             loop = asyncio.get_running_loop()
-            res = await loop.run_in_executor(self.executor, self.rec.transcribe, self._prep(audio))
+            r = self.partial_runner
+            res = await loop.run_in_executor(r.executor, r.rec.transcribe, self._prep(audio))
             if res.text and not self._is_phantom(res.text):
-                self._send({"type": "partial", "text": res.text})
+                self._send({"type": "partial", "model": r.name, "text": res.text})
         except Exception:
             log.exception("partial decode failed")
         finally:
             self._last_partial = time.monotonic()
             self._partial_busy = False
 
-    async def _final(self, audio: np.ndarray, start: float) -> None:
-        # keep finals in order
-        prev = self._final_chain
+    async def _final(self, runner: ModelRunner, seg: int, audio: np.ndarray, start: float) -> None:
+        # keep the finals of one model in order
+        prev = self._chains.get(runner.name)
         fut = asyncio.get_running_loop().create_future()
-        self._final_chain = fut
+        self._chains[runner.name] = fut
+        dur = len(audio) / SAMPLE_RATE
+        res = None
         try:
             if prev is not None:
                 await prev
             loop = asyncio.get_running_loop()
             t0 = time.monotonic()
-            res = await loop.run_in_executor(self.executor, self.rec.transcribe, self._prep(audio))
-            dur = len(audio) / SAMPLE_RATE
+            res = await loop.run_in_executor(runner.executor, runner.rec.transcribe, self._prep(audio))
             took = time.monotonic() - t0
-            log.info("[%s] final %.1fs audio in %.2fs (RTF %.2f): %r",
-                     self.id, dur, took, took / max(dur, 1e-6), res.text)
-            if not res.text or self._is_phantom(res.text):
-                return
-            msg = {"type": "final", "text": res.text, "lang": res.lang,
-                   "start": round(start, 2), "end": round(start + dur, 2),
-                   "ts": time.time()}
-            self.store.append(msg)
-            self._send(msg)
+            log.info("[%s] %s seg %d: %.1fs audio in %.2fs (RTF %.2f): %r",
+                     self.id, runner.name, seg, dur, took, took / max(dur, 1e-6), res.text)
         except Exception:
-            log.exception("final decode failed")
+            log.exception("%s decode failed", runner.name)
         finally:
             fut.set_result(None)
+        text = res.text if res is not None else ""
+        if text and self._is_phantom(text):
+            text = ""
+        msg = {"type": "final", "model": runner.name, "seg": seg, "text": text,
+               "lang": res.lang if res is not None else "",
+               "start": round(start, 2), "end": round(start + dur, 2), "ts": time.time()}
+        if text:
+            self.store.append(msg)
+        # always answer, even with empty text, so the app can clear its "transcribing…" state
+        self._send(msg)
 
     async def close(self) -> None:
         """Flush remaining audio and wait for pending decodes."""

@@ -7,11 +7,17 @@ import kotlinx.coroutines.flow.update
 
 enum class Status { Idle, Connecting, Live, Error }
 
+/** One utterance (a speech segment). Each selected model fills in its own text. */
 data class TranscriptItem(
     val id: Long,
-    val text: String,
-    val lang: String,
     val timeMillis: Long,
+    /** Models that were asked to transcribe this utterance, in display order. */
+    val models: List<String>,
+    /** Finished texts by model name (blank = the model heard no speech). */
+    val texts: Map<String, String> = emptyMap(),
+    /** Models that have not answered yet. */
+    val pending: Set<String> = emptySet(),
+    val lang: String = "",
 )
 
 data class StreamUiState(
@@ -29,6 +35,13 @@ object StreamRepository {
     val state: StateFlow<StreamUiState> = _state.asStateFlow()
 
     private var nextId = 0L
+    private val segIds = mutableMapOf<Int, Long>()  // server segment number -> item id (this session)
+    private var sessionModels: List<String> = listOf("parakeet")
+
+    fun beginSession(models: List<String>) {
+        segIds.clear()
+        sessionModels = models
+    }
 
     fun setStatus(status: Status, error: String? = null) = _state.update {
         it.copy(
@@ -42,11 +55,35 @@ object StreamRepository {
 
     fun setPartial(text: String) = _state.update { it.copy(partial = text) }
 
-    fun addFinal(text: String, lang: String) = _state.update {
+    /** A speech segment was closed on the server: show its card right away. */
+    @Synchronized
+    fun addSegment(seg: Int, models: List<String>) = _state.update {
+        val id = nextId++
+        segIds[seg] = id
         it.copy(
-            items = it.items + TranscriptItem(nextId++, text, lang, System.currentTimeMillis()),
+            items = it.items + TranscriptItem(id, System.currentTimeMillis(), models, pending = models.toSet()),
             partial = "",
         )
+    }
+
+    /** A model finished a segment. Cards whose models all returned nothing are dropped. */
+    @Synchronized
+    fun addFinal(model: String, seg: Int, text: String, lang: String) = _state.update { st ->
+        var id = segIds[seg]
+        var items = st.items
+        if (id == null) {  // server did not announce the segment (older server): create the card now
+            id = nextId++
+            if (seg >= 0) segIds[seg] = id
+            items = items + TranscriptItem(id, System.currentTimeMillis(), listOf(model), pending = setOf(model))
+        }
+        val updated = items.map { item ->
+            if (item.id != id) item else item.copy(
+                texts = item.texts + (model to text),
+                pending = item.pending - model,
+                lang = item.lang.ifBlank { lang },
+            )
+        }.filterNot { it.id == id && it.pending.isEmpty() && it.texts.values.all(String::isBlank) }
+        st.copy(items = updated, partial = if (text.isNotBlank()) "" else st.partial)
     }
 
     fun setLevel(level: Float) = _state.update { it.copy(level = level) }

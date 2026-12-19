@@ -1,3 +1,3 @@
-from .base import Recognizer, Result, create_recognizer
+from .base import Recognizer, Result, create_recognizer, create_recognizers
 
-__all__ = ["Recognizer", "Result", "create_recognizer"]
+__all__ = ["Recognizer", "Result", "create_recognizer", "create_recognizers"]

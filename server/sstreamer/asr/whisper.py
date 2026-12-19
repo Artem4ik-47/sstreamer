@@ -17,7 +17,7 @@ class WhisperRecognizer:
 
         w = cfg.section("asr").get("whisper", {})
         self.name = f"faster-whisper-{w.get('model', 'large-v3-turbo')}"
-        threads = int(cfg.get("asr", "num_threads", 4))
+        threads = cfg.threads("whisper")
         log.info("loading %s (%d threads)", self.name, threads)
         self._model = WhisperModel(
             w.get("model", "large-v3-turbo"),

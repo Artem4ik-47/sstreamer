@@ -47,6 +47,7 @@ import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LargeFloatingActionButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -91,6 +92,7 @@ fun MainScreen(vm: MainViewModel) {
     val ctx = LocalContext.current
     val state by vm.state.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
+    val available by vm.availableModels.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     var showSettings by remember { mutableStateOf(false) }
@@ -101,6 +103,7 @@ fun MainScreen(vm: MainViewModel) {
         val s = settings
         if (s != null && !s.isComplete) showSettings = true
     }
+    LaunchedEffect(settings?.url) { settings?.url?.let { vm.refreshModels(it) } }
     LaunchedEffect(state.error) {
         state.error?.let { snackbar.showSnackbar(it) }
     }
@@ -146,11 +149,11 @@ fun MainScreen(vm: MainViewModel) {
                             DropdownMenuItem(
                                 text = { Text("Copy all") },
                                 leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) },
-                                enabled = state.items.isNotEmpty(),
+                                enabled = state.items.any { it.texts.values.any(String::isNotBlank) },
                                 onClick = {
                                     menuOpen = false
                                     val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                    cm.setPrimaryClip(ClipData.newPlainText("transcript", state.items.joinToString("\n") { it.text }))
+                                    cm.setPrimaryClip(ClipData.newPlainText("transcript", exportText(state.items)))
                                     scope.launch { snackbar.showSnackbar("Copied") }
                                 },
                             )
@@ -178,6 +181,7 @@ fun MainScreen(vm: MainViewModel) {
     if (showSettings) {
         SettingsSheet(
             initial = settings ?: Settings(),
+            available = available,
             onDismiss = { showSettings = false },
             onSave = { vm.save(it); showSettings = false },
             onTest = { url ->
@@ -263,14 +267,55 @@ private fun TranscriptList(state: StreamUiState, modifier: Modifier) {
     }
 }
 
+private fun modelLabel(model: String) = when (model) {
+    "parakeet" -> "Parakeet"
+    "whisper" -> "Whisper"
+    else -> model.replaceFirstChar { it.uppercase() }
+}
+
+private fun exportText(items: List<TranscriptItem>): String = items.joinToString("\n\n") { item ->
+    val rows = item.models.mapNotNull { m -> item.texts[m]?.takeIf(String::isNotBlank)?.let { m to it } }
+    if (item.models.size > 1) rows.joinToString("\n") { (m, t) -> "[${modelLabel(m)}] $t" }
+    else rows.joinToString("\n") { it.second }
+}.trim()
+
 @Composable
 private fun TranscriptCard(item: TranscriptItem) {
+    val multi = item.models.size > 1
     ElevatedCard(
         colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(item.text, style = MaterialTheme.typography.bodyLarge)
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            item.models.forEach { m ->
+                val text = item.texts[m]
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (multi) {
+                        Text(
+                            modelLabel(m),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    when {
+                        m in item.pending -> {
+                            Text(
+                                "Transcribing…",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontStyle = FontStyle.Italic,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 2.dp))
+                        }
+                        text.isNullOrBlank() -> Text(
+                            "No speech recognised",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        else -> Text(text, style = MaterialTheme.typography.bodyLarge)
+                    }
+                }
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     DateFormat.getTimeInstance(DateFormat.MEDIUM).format(Date(item.timeMillis)),

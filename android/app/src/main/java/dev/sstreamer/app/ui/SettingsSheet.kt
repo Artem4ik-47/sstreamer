@@ -23,6 +23,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.SheetValue
@@ -35,12 +38,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import dev.sstreamer.app.ModelChoice
 import dev.sstreamer.app.Settings
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsSheet(
     initial: Settings,
+    /** Models the server reports as loaded; null = unknown, then nothing is disabled. */
+    available: Set<String>?,
     onDismiss: () -> Unit,
     onSave: (Settings) -> Unit,
     onTest: (url: String) -> Unit,
@@ -50,6 +56,7 @@ fun SettingsSheet(
     val token = tokenState.text.toString()
     var showToken by remember { mutableStateOf(false) }
     var voice by remember { mutableStateOf(initial.voiceProcessing) }
+    var model by remember { mutableStateOf(initial.model) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -95,6 +102,25 @@ fun SettingsSheet(
                 },
                 modifier = Modifier.fillMaxWidth(),
             )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Recognition model", style = MaterialTheme.typography.titleMedium)
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    ModelChoice.entries.forEachIndexed { i, choice ->
+                        SegmentedButton(
+                            selected = model == choice,
+                            onClick = { model = choice },
+                            shape = SegmentedButtonDefaults.itemShape(i, ModelChoice.entries.size),
+                            enabled = available == null || available.containsAll(choice.models),
+                        ) { Text(choice.label) }
+                    }
+                }
+                Text(
+                    "Parakeet is fast. Whisper is slower but more accurate on difficult audio. " +
+                        "Both shows the two results together.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             Row(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
@@ -119,7 +145,7 @@ fun SettingsSheet(
                     modifier = Modifier.weight(1f),
                 ) { Text("Test connection") }
                 Button(
-                    onClick = { onSave(Settings(url.trim(), token.trim(), voice)) },
+                    onClick = { onSave(Settings(url.trim(), token.trim(), voice, model)) },
                     enabled = url.isNotBlank() && token.isNotBlank(),
                     modifier = Modifier.weight(1f),
                 ) { Text("Save") }

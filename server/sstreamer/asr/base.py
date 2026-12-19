@@ -33,14 +33,26 @@ def guess_lang(text: str) -> str:
     return "ru" if cyr >= lat else "en"
 
 
+KNOWN_MODELS = ("parakeet", "whisper")
+
+
+def create_recognizers(cfg: Config) -> dict[str, Recognizer]:
+    """Load every model listed in asr.enabled. Keys are the names clients ask for."""
+    out: dict[str, Recognizer] = {}
+    for name in cfg.enabled_models():
+        if name == "parakeet":
+            from .parakeet import ParakeetRecognizer
+
+            out[name] = ParakeetRecognizer(cfg)
+        elif name == "whisper":
+            from .whisper import WhisperRecognizer
+
+            out[name] = WhisperRecognizer(cfg)
+        else:
+            raise ValueError(f"unknown model in asr.enabled: {name!r} (use {', '.join(KNOWN_MODELS)})")
+    return out
+
+
 def create_recognizer(cfg: Config) -> Recognizer:
-    backend = cfg.get("asr", "backend", "parakeet").lower()
-    if backend == "parakeet":
-        from .parakeet import ParakeetRecognizer
-
-        return ParakeetRecognizer(cfg)
-    if backend == "whisper":
-        from .whisper import WhisperRecognizer
-
-        return WhisperRecognizer(cfg)
-    raise ValueError(f"unknown asr.backend: {backend!r} (use 'parakeet' or 'whisper')")
+    """Backward compatible: the first enabled model."""
+    return next(iter(create_recognizers(cfg).values()))

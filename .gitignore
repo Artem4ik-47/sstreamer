@@ -20,3 +20,5 @@ server/config.toml
 server/.env
 server/python/
 server/.cache/
+bench/
+*.wav

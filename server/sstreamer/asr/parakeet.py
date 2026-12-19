@@ -17,7 +17,7 @@ class ParakeetRecognizer:
 
     def __init__(self, cfg: Config):
         d = cfg.path(cfg.section("asr")["parakeet"]["model_dir"])
-        threads = int(cfg.get("asr", "num_threads", 4))
+        threads = cfg.threads("parakeet")
         log.info("loading Parakeet from %s (%d threads)", d, threads)
         self._rec = sherpa_onnx.OfflineRecognizer.from_transducer(
             encoder=str(d / "encoder.int8.onnx"),

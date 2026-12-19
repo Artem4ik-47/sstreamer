@@ -51,11 +51,13 @@ class StreamService : Service() {
         job = scope.launch {
             try {
                 val settings = Prefs(applicationContext).flow.first()
+                StreamRepository.beginSession(settings.model.models)
                 val c = WebRtcClient(
                     context = applicationContext,
                     baseUrl = settings.url,
                     token = settings.token,
                     voiceProcessing = settings.voiceProcessing,
+                    models = settings.model.models,
                     onMessage = ::onMessage,
                     onLevel = StreamRepository::setLevel,
                     onConnectionState = ::onConnectionState,
@@ -73,7 +75,14 @@ class StreamService : Service() {
         scope.launch {
             when (j.optString("type")) {
                 "partial" -> StreamRepository.setPartial(j.optString("text"))
-                "final" -> StreamRepository.addFinal(j.optString("text"), j.optString("lang"))
+                "segment" -> {
+                    val arr = j.optJSONArray("models")
+                    val models = if (arr != null) (0 until arr.length()).map { arr.getString(it) } else listOf("parakeet")
+                    StreamRepository.addSegment(j.optInt("seg", -1), models)
+                }
+                "final" -> StreamRepository.addFinal(
+                    j.optString("model", "parakeet"), j.optInt("seg", -1), j.optString("text"), j.optString("lang"),
+                )
             }
         }
     }

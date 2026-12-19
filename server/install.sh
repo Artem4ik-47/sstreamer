@@ -11,7 +11,7 @@
 #
 # usage: bash install.sh [--port N] [--whisper] [--upgrade-deps]
 #   --port N        HTTP port to write into config.toml (default 8080)
-#   --whisper       also install faster-whisper (needed for asr.backend = "whisper")
+#   --whisper       also install faster-whisper (done automatically when "whisper" is in asr.enabled)
 #   --upgrade-deps  upgrade all Python packages to their newest versions
 set -euo pipefail
 
@@ -43,9 +43,12 @@ for c in curl tar bzip2 uv; do command -v "$c" >/dev/null 2>&1 || missing+=("$c"
 [ "${#missing[@]}" -eq 0 ] || die "missing programs: ${missing[*]} - see 'Prerequisites' in README.md"
 cd "$APP_DIR"
 
-# set_key KEY VALUE  - replace the first `KEY = ...` line in config.toml
+# set_key KEY VALUE [SECTION] - replace the first `KEY = ...` line (inside [SECTION] if given) in config.toml
 set_key() {
-  awk -v k="$1" -v v="$2" '!d && $0 ~ "^" k " *=" {print k " = " v; d=1; next} {print}' config.toml > config.toml.tmp
+  awk -v k="$1" -v v="$2" -v sec="${3:-}" '
+    /^\[/ { cur = substr($0, 2, length($0) - 2) }
+    !d && (sec == "" || cur == sec) && $0 ~ "^" k " *=" { print k " = " v; d = 1; next }
+    { print }' config.toml > config.toml.tmp
   mv config.toml.tmp config.toml
 }
 
@@ -53,8 +56,12 @@ set_key() {
 log "Configuration"
 if [ ! -f config.toml ]; then
   cp config.example.toml config.toml
-  threads="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"; [ "$threads" -le 8 ] || threads=8
-  set_key num_threads "$threads"
+  cores="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
+  if [ "$cores" -lt 16 ]; then
+    # the template runs Whisper with 16 threads; on a smaller machine only enable Parakeet
+    set_key enabled '["parakeet"]' asr
+    ok "only $cores CPU cores: enabled Parakeet only (add \"whisper\" to asr.enabled in config.toml to use it)"
+  fi
   ok "created config.toml"
 fi
 [ -z "$PORT" ] || { set_key port "$PORT"; ok "port set to $PORT"; }
@@ -67,9 +74,12 @@ fi
 mkdir -p transcripts models/.meta
 
 # ---------------------------------------------------------------- python environment
-BACKEND="$(awk -F'"' '/^backend *=/{print $2; exit}' config.toml)"
+ENABLED="$(awk '/^\[/{sec=substr($0,2,length($0)-2)} sec=="asr" && /^enabled *=/{print; exit}' config.toml)"
+USE_WHISPER=0
+case "$ENABLED" in *whisper*) USE_WHISPER=1 ;; esac
+[ "$WITH_WHISPER" -eq 0 ] || USE_WHISPER=1
 EXTRA=""
-if [ "$WITH_WHISPER" -eq 1 ] || [ "$BACKEND" = "whisper" ]; then EXTRA="[whisper]"; fi
+if [ "$USE_WHISPER" -eq 1 ]; then EXTRA="[whisper]"; fi
 log "Python environment ${EXTRA:+(with faster-whisper)}"
 export UV_PYTHON_INSTALL_DIR="$APP_DIR/python"
 [ -x .venv/bin/python ] || uv venv --python 3.12 .venv
@@ -124,7 +134,7 @@ log "Speech models"
 sync_asset silero-vad "$MODELS_URL/silero_vad.onnx" file models/silero_vad.onnx
 sync_asset parakeet-tdt-v3 "$MODELS_URL/$PARAKEET.tar.bz2" tar "models/$PARAKEET"
 
-if [ -n "$EXTRA" ] && { [ "$BACKEND" = "whisper" ] || [ "$WITH_WHISPER" -eq 1 ]; }; then
+if [ "$USE_WHISPER" -eq 1 ]; then
   wmodel="$(cfg asr.whisper model)"; wmodel="${wmodel:-large-v3-turbo}"
   log "Whisper model ($wmodel)"
   export HF_HOME="$APP_DIR/.cache/huggingface"
@@ -139,7 +149,7 @@ fi
 
 # ---------------------------------------------------------------- done
 echo
-echo "Done. Installed in $APP_DIR (ASR backend: ${BACKEND:-parakeet})."
+echo "Done. Installed in $APP_DIR (models: ${ENABLED#*=})."
 [ -z "$NEW_TOKEN" ] || echo "Access token (also in $APP_DIR/.env): $NEW_TOKEN"
 echo "Run by hand : cd $APP_DIR && set -a && . ./.env && set +a && .venv/bin/python -m sstreamer"
 echo "As a service: see README.md. If it already runs as a service, restart it to apply updates."

@@ -11,6 +11,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
 import org.json.JSONObject
 import org.webrtc.AudioTrack
 import org.webrtc.DataChannel
@@ -38,6 +39,7 @@ class WebRtcClient(
     private val baseUrl: String,
     private val token: String,
     private val voiceProcessing: Boolean,
+    private val models: List<String>,
     private val onMessage: (JSONObject) -> Unit,
     private val onLevel: (Float) -> Unit,
     private val onConnectionState: (PeerConnection.PeerConnectionState) -> Unit,
@@ -139,7 +141,8 @@ class WebRtcClient(
     }
 
     private suspend fun postOffer(sdp: String, type: String): String = withContext(Dispatchers.IO) {
-        val body = JSONObject().put("sdp", sdp).put("type", type).put("token", token).toString()
+        val body = JSONObject().put("sdp", sdp).put("type", type).put("token", token)
+            .put("models", JSONArray(models)).toString()
         val req = Request.Builder()
             .url(baseUrl.trimEnd('/') + "/offer")
             .post(body.toRequestBody("application/json".toMediaType()))
@@ -148,6 +151,7 @@ class WebRtcClient(
             val text = resp.body.string()
             when {
                 resp.code == 401 -> error("Wrong token")
+                resp.code == 400 -> error(runCatching { JSONObject(text).getString("error") }.getOrDefault("Bad request"))
                 !resp.isSuccessful -> error("Server error ${resp.code}")
                 else -> JSONObject(text).getString("sdp")
             }
@@ -176,12 +180,18 @@ class WebRtcClient(
             .readTimeout(15, TimeUnit.SECONDS)
             .build()
 
-        suspend fun health(baseUrl: String): String = withContext(Dispatchers.IO) {
+        /** What /health reports: the models the server has loaded. */
+        data class Health(val models: Set<String>, val summary: String)
+
+        suspend fun health(baseUrl: String): Health = withContext(Dispatchers.IO) {
             val req = Request.Builder().url(baseUrl.trimEnd('/') + "/health").build()
             http.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) error("HTTP ${resp.code}")
                 val j = JSONObject(resp.body.string())
-                "${j.optString("backend")} · ${j.optInt("sessions")} active"
+                val arr = j.optJSONArray("models")
+                val models = if (arr != null) (0 until arr.length()).map { arr.getString(it) }.toSet()
+                else setOf("parakeet")  // older server without the field
+                Health(models, "${models.joinToString(" + ")} · ${j.optInt("sessions")} active")
             }
         }
     }
