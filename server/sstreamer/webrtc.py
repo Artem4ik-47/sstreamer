@@ -21,20 +21,16 @@ log = logging.getLogger(__name__)
 
 
 class PeerManager:
-    def __init__(self, cfg: Config, recognizers: dict[str, Recognizer] | None = None):
+    def __init__(self, cfg: Config, recognizers: dict[str, Recognizer]):
         self.cfg = cfg
         # one worker per model: a model decodes one segment at a time (its threads are
         # configured per model), while different models run in parallel
-        self.runners: dict[str, ModelRunner] = {}
-        for name, rec in (recognizers or {}).items():
-            self.add_model(name, rec)
+        self.runners = {
+            name: ModelRunner(name, rec, ThreadPoolExecutor(max_workers=1, thread_name_prefix=f"asr-{name}"))
+            for name, rec in recognizers.items()
+        }
         self.pcs: set[RTCPeerConnection] = set()
         self.sessions: dict[str, Session] = {}  # active sessions by id
-
-    def add_model(self, name: str, rec: Recognizer) -> ModelRunner:
-        runner = ModelRunner(name, rec, ThreadPoolExecutor(max_workers=1, thread_name_prefix=f"asr-{name}"))
-        self.runners[name] = runner
-        return runner
 
     async def handle_offer(self, sdp: str, type_: str, models: list[str]) -> RTCSessionDescription:
         sid = uuid.uuid4().hex[:8]

@@ -6,13 +6,12 @@ import asyncio
 import hmac
 import logging
 import re
-import threading
 import time
 
 from aiohttp import web
 
 from . import config as config_mod
-from .asr import create_recognizer_named
+from .asr import create_recognizers
 from .audio import wav_slice
 from .webrtc import PeerManager
 
@@ -20,19 +19,16 @@ log = logging.getLogger("sstreamer")
 
 
 def build_app(cfg: config_mod.Config) -> web.Application:
-    enabled = cfg.enabled_models()
-    for name in enabled:  # fail fast on a typo in the config, before anything is loaded
-        if name not in ("parakeet", "whisper"):
-            raise ValueError(f"unknown model in asr.enabled: {name!r} (use parakeet, whisper)")
-    peers = PeerManager(cfg)  # models are loaded in the background after the server is listening
-    default_models = [m for m in cfg.default_models() if m in enabled]
+    recs = create_recognizers(cfg)
+    peers = PeerManager(cfg, recs)
+    default_models = [m for m in cfg.default_models() if m in recs]
     token = str(cfg.get("auth", "token", ""))
     started = time.time()
-    warming: set[str] = set(enabled)  # models that are still loading or doing their warm-up decode
+    warming: set[str] = set(recs)  # models that are still doing their warm-up decode
 
     async def health(_request: web.Request) -> web.Response:
-        return web.json_response({"status": "ok", "backend": "+".join(r.rec.name for r in peers.runners.values()),
-                                  "models": enabled, "default_models": default_models,
+        return web.json_response({"status": "ok", "backend": "+".join(r.name for r in recs.values()),
+                                  "models": list(recs), "default_models": default_models,
                                   "recording": recording_on,
                                   "ready": not warming, "warming": sorted(warming),
                                   "sessions": len(peers.pcs),
@@ -51,14 +47,10 @@ def build_app(cfg: config_mod.Config) -> web.Application:
         if not isinstance(models, list) or not models or not all(isinstance(m, str) for m in models):
             return web.json_response({"error": "models must be a non-empty list"}, status=400)
         models = list(dict.fromkeys(m.lower() for m in models))
-        unknown = [m for m in models if m not in enabled]
+        unknown = [m for m in models if m not in recs]
         if unknown:
             return web.json_response({"error": f"model not available: {', '.join(unknown)}",
-                                      "available": enabled}, status=400)
-        loading = [m for m in models if m not in peers.runners]
-        if loading:
-            return web.json_response({"error": f"model still loading: {', '.join(loading)} - try again in a few seconds"},
-                                     status=503)
+                                      "available": list(recs)}, status=400)
         answer = await peers.handle_offer(sdp, type_, models)
         return web.json_response({"sdp": answer.sdp, "type": answer.type})
 
@@ -97,26 +89,20 @@ def build_app(cfg: config_mod.Config) -> web.Application:
                             headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
     async def on_startup(_app: web.Application) -> None:
-        """Load and warm every model in the background, so the server answers /health at once
-        (and says "warming") instead of being unreachable for the first ~20 s."""
+        """Warm every model on its own worker (real decodes queue behind it, so order is kept)."""
         loop = asyncio.get_running_loop()
 
-        def load(name: str) -> None:
+        def run(name: str, runner) -> None:
             t0 = time.time()
             try:
-                rec = create_recognizer_named(cfg, name)
-                runner = peers.add_model(name, rec)  # usable from now on; real decodes queue behind the warm-up
-                t1 = time.time()
-                runner.executor.submit(getattr(rec, "warmup", lambda: None)).result()  # on the model's own worker
-                log.info("%s loaded in %.1f s, warmed up in %.1f s", name, t1 - t0, time.time() - t1)
+                getattr(runner.rec, "warmup", lambda: None)()
+                log.info("%s warmed up in %.1f s", name, time.time() - t0)
             except Exception:
-                log.exception("%s failed to load", name)
-                if name not in peers.runners:
-                    loop.call_soon_threadsafe(enabled.remove, name)  # don't advertise a model that is not there
+                log.exception("%s warm-up failed (continuing)", name)
             loop.call_soon_threadsafe(warming.discard, name)
 
-        for name in enabled:
-            threading.Thread(target=load, args=(name,), name=f"load-{name}", daemon=True).start()
+        for name, runner in peers.runners.items():
+            runner.executor.submit(run, name, runner)
 
     async def on_shutdown(_app: web.Application) -> None:
         await peers.shutdown()
