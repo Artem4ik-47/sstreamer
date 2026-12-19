@@ -10,7 +10,7 @@ fun git(vararg args: String): String? = runCatching {
 }.getOrNull()
 
 val commitCount = git("rev-list", "--count", "HEAD")?.toIntOrNull() ?: 1
-val dirty = !git("status", "--porcelain", "--", ".").isNullOrBlank()
+val dirty = !git("status", "--porcelain", "--untracked-files=no", "--", ".").isNullOrBlank()
 
 android {
     namespace = "dev.sstreamer.app"
