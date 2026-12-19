@@ -28,6 +28,35 @@ object SessionDownloads {
     /** "Saved to …" / error texts for the snackbar. */
     val messages: SharedFlow<String> = _messages
 
+    /** Several sessions, one after another; every id shows as queued (ring at 0) until its turn. One summary message. */
+    fun startAll(context: Context, settings: Settings, sids: List<String>) {
+        val todo = sids.filter { it !in _progress.value }
+        if (todo.isEmpty()) return
+        _progress.update { m -> m + todo.associateWith { 0f } }
+        val app = context.applicationContext
+        scope.launch {
+            var ok = 0
+            var firstError: String? = null
+            for (sid in todo) {
+                try {
+                    ServerApi.downloadSession(app, settings.url, settings.token, sid) { p ->
+                        _progress.update { if (sid in it) it + (sid to p) else it }
+                    }
+                    ok++
+                } catch (e: Exception) {
+                    if (firstError == null) firstError = e.message ?: "Download failed"
+                } finally {
+                    _progress.update { it - sid }
+                }
+            }
+            val failed = todo.size - ok
+            _messages.tryEmit(
+                if (failed == 0) "Saved $ok recording${if (ok == 1) "" else "s"} to Downloads/sstreamer"
+                else "Saved $ok of ${todo.size}; $failed failed: $firstError"
+            )
+        }
+    }
+
     fun start(context: Context, settings: Settings, sid: String) {
         if (sid in _progress.value) return  // already running
         _progress.update { it + (sid to 0f) }

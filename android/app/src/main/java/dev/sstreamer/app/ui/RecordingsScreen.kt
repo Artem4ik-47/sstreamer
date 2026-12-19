@@ -4,6 +4,8 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,12 +23,16 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -52,6 +58,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
@@ -83,12 +90,17 @@ fun RecordingsScreen(main: MainViewModel, vm: RecordingsViewModel) {
     val downloading by main.downloading.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    var confirmDelete by remember { mutableStateOf<String?>(null) }
+    var confirmDelete by remember { mutableStateOf<List<String>?>(null) }
+    var selected by remember { mutableStateOf(setOf<String>()) }
 
     LaunchedEffect(Unit) { vm.refresh() }
     LaunchedEffect(Unit) { vm.messages.collect { snackbar.showSnackbar(it) } }
     LaunchedEffect(Unit) { SessionDownloads.messages.collect { snackbar.showSnackbar(it) } }
     LaunchedEffect(Unit) { main.messages.collect { snackbar.showSnackbar(it) } }
+    // forget selected sessions that no longer exist (deleted, or the list was reloaded)
+    LaunchedEffect(ui.sessions) { selected = selected.filter { id -> ui.sessions.any { it.id == id } }.toSet() }
+    val selecting = ui.openId == null && selected.isNotEmpty()
+    BackHandler(enabled = selecting) { selected = emptySet() }
     BackHandler(enabled = ui.openId != null) { main.stopPlayback(); vm.close() }
 
     val detail = ui.detail
@@ -97,7 +109,29 @@ fun RecordingsScreen(main: MainViewModel, vm: RecordingsViewModel) {
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
-            if (ui.openId == null) {
+            if (selecting) {
+                val chosen = ui.sessions.filter { it.id in selected }
+                val downloadable = chosen.filter { it.audio }
+                val deletable = chosen.filter { !it.live }
+                TopAppBar(
+                    title = { Text("${selected.size} selected") },
+                    navigationIcon = {
+                        IconButton(onClick = { selected = emptySet() }) { Icon(Icons.Rounded.Close, contentDescription = "Cancel selection") }
+                    },
+                    actions = {
+                        IconButton(onClick = { selected = ui.sessions.map { it.id }.toSet() }) {
+                            Icon(Icons.Rounded.SelectAll, contentDescription = "Select all")
+                        }
+                        IconButton(
+                            enabled = downloadable.isNotEmpty(),
+                            onClick = { vm.downloadMany(downloadable.map { it.id }); selected = emptySet() },
+                        ) { Icon(Icons.Rounded.Download, contentDescription = "Download selected") }
+                        IconButton(enabled = deletable.isNotEmpty(), onClick = { confirmDelete = deletable.map { it.id } }) {
+                            Icon(Icons.Rounded.Delete, contentDescription = "Delete selected")
+                        }
+                    },
+                )
+            } else if (ui.openId == null) {
                 CenterAlignedTopAppBar(
                     title = { Text("Recordings") },
                     actions = {
@@ -126,7 +160,7 @@ fun RecordingsScreen(main: MainViewModel, vm: RecordingsViewModel) {
                             if (detail.summary.audio) {
                                 DownloadButton(progress[detail.summary.id]) { vm.download(detail.summary.id) }
                             }
-                            IconButton(enabled = !detail.summary.live, onClick = { confirmDelete = detail.summary.id }) {
+                            IconButton(enabled = !detail.summary.live, onClick = { confirmDelete = listOf(detail.summary.id) }) {
                                 Icon(Icons.Rounded.Delete, contentDescription = "Delete")
                             }
                         }
@@ -138,9 +172,10 @@ fun RecordingsScreen(main: MainViewModel, vm: RecordingsViewModel) {
         Box(Modifier.padding(padding).fillMaxSize()) {
             if (ui.openId == null) {
                 SessionList(
-                    ui = ui, progress = progress,
+                    ui = ui, progress = progress, selected = selected,
+                    onToggle = { id -> selected = if (id in selected) selected - id else selected + id },
                     onRefresh = vm::refresh, onOpen = vm::open,
-                    onDownload = vm::download, onDelete = { confirmDelete = it },
+                    onDownload = vm::download, onDelete = { confirmDelete = listOf(it) },
                 )
             } else {
                 SessionDetailView(
@@ -153,13 +188,19 @@ fun RecordingsScreen(main: MainViewModel, vm: RecordingsViewModel) {
         }
     }
 
-    confirmDelete?.let { sid ->
+    confirmDelete?.let { sids ->
+        val many = sids.size > 1
         AlertDialog(
             onDismissRequest = { confirmDelete = null },
-            title = { Text("Delete this recording?") },
-            text = { Text("The audio and the transcripts are removed from the server for good.") },
+            title = { Text(if (many) "Delete ${sids.size} recordings?" else "Delete this recording?") },
+            text = {
+                Text(
+                    (if (many) "Their audio and transcripts are" else "The audio and the transcripts are") +
+                        " removed from the server for good."
+                )
+            },
             confirmButton = {
-                TextButton(onClick = { confirmDelete = null; main.stopPlayback(); vm.delete(sid) }) {
+                TextButton(onClick = { confirmDelete = null; selected = emptySet(); main.stopPlayback(); vm.deleteMany(sids) }) {
                     Text("Delete", color = MaterialTheme.colorScheme.error)
                 }
             },
@@ -172,6 +213,7 @@ fun RecordingsScreen(main: MainViewModel, vm: RecordingsViewModel) {
 @Composable
 private fun SessionList(
     ui: dev.sstreamer.app.RecordingsUi, progress: Map<String, Float>,
+    selected: Set<String>, onToggle: (String) -> Unit,
     onRefresh: () -> Unit, onOpen: (String) -> Unit, onDownload: (String) -> Unit, onDelete: (String) -> Unit,
 ) {
     PullToRefreshBox(isRefreshing = ui.loading, onRefresh = onRefresh, modifier = Modifier.fillMaxSize()) {
@@ -185,7 +227,13 @@ private fun SessionList(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 items(ui.sessions, key = { it.id }) { s ->
-                    SessionCard(s, progress[s.id], onOpen = { onOpen(s.id) }, onDownload = { onDownload(s.id) }, onDelete = { onDelete(s.id) })
+                    val selecting = selected.isNotEmpty()
+                    SessionCard(
+                        s, progress[s.id], selected = s.id in selected, selecting = selecting,
+                        onOpen = { if (selecting) onToggle(s.id) else onOpen(s.id) },
+                        onSelect = { onToggle(s.id) },
+                        onDownload = { onDownload(s.id) }, onDelete = { onDelete(s.id) },
+                    )
                 }
             }
         }
@@ -207,14 +255,27 @@ private fun Message(text: String, retry: (() -> Unit)? = null) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SessionCard(
-    s: SessionSummary, progress: Float?,
-    onOpen: () -> Unit, onDownload: () -> Unit, onDelete: () -> Unit,
+    s: SessionSummary, progress: Float?, selected: Boolean, selecting: Boolean,
+    onOpen: () -> Unit, onSelect: () -> Unit, onDownload: () -> Unit, onDelete: () -> Unit,
 ) {
-    Card(onClick = onOpen, modifier = Modifier.fillMaxWidth()) {
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHighest,
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.medium)
+            .combinedClickable(onClick = onOpen, onLongClick = onSelect),
+    ) {
         Column(Modifier.padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                if (selected) {
+                    Icon(Icons.Rounded.CheckCircle, contentDescription = "Selected", tint = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(8.dp))
+                }
                 Text(dateTime(s.startedTs), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                 if (s.live) {
                     Surface(shape = CircleShape, color = LiveRed) {
@@ -240,10 +301,16 @@ private fun SessionCard(
                 Spacer(Modifier.size(6.dp))
                 Text(s.preview, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                if (s.audio) DownloadButton(progress, onDownload)
-                IconButton(enabled = !s.live, onClick = onDelete) {
-                    Icon(Icons.Rounded.Delete, contentDescription = "Delete", modifier = Modifier.alpha(if (s.live) 0.4f else 1f))
+            if (selecting) {
+                // a progress ring can still be running from an earlier download
+                if (progress != null) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { DownloadButton(progress) {} }
+                else Spacer(Modifier.size(8.dp))
+            } else {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    if (s.audio) DownloadButton(progress, onDownload)
+                    IconButton(enabled = !s.live, onClick = onDelete) {
+                        Icon(Icons.Rounded.Delete, contentDescription = "Delete", modifier = Modifier.alpha(if (s.live) 0.4f else 1f))
+                    }
                 }
             }
         }

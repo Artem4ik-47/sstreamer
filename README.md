@@ -275,6 +275,11 @@ The bottom bar has two tabs: **Live** and **Recordings**.
 * **Recordings** lists every session stored on the server you set up (newest first): date and time,
   length, size, models, number of chunks and the first line of text. Pull down or tap ⟳ to refresh.
   The session that is recording right now has a red **LIVE** badge.
+* **Select several:** long-press a session to start selecting, then tap others to add or remove
+  them (tap ✕ or press Back to cancel). The top bar then offers **select all**, **download** and
+  **delete** for the whole selection. Selected sessions are downloaded one after another into
+  Downloads/sstreamer/ (sessions without audio are skipped), and the delete asks for one
+  confirmation for all of them. A session that is still recording can't be deleted.
 * **Tap a session** to read its whole transcript (one card per chunk, with the same Play and
   Download buttons as on the Live tab). The top bar has refresh, **copy text**, **download whole
   audio** and **delete**.

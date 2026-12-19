@@ -93,6 +93,32 @@ class RecordingsViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun downloadMany(sids: List<String>) {
+        viewModelScope.launch {
+            SessionDownloads.startAll(getApplication(), prefs.flow.first(), sids)
+        }
+    }
+
+    fun deleteMany(sids: List<String>) {
+        if (sids.size == 1) return delete(sids.first())
+        viewModelScope.launch {
+            val s = prefs.flow.first()
+            var ok = 0
+            var firstError: String? = null
+            for (sid in sids) {
+                runCatching { ServerApi.delete(s.url, s.token, sid) }
+                    .onSuccess {
+                        ok++
+                        File(getApplication<Application>().cacheDir, "chunks").listFiles { f -> f.name.startsWith("${sid}_") }
+                            ?.forEach { it.delete() }
+                    }
+                    .onFailure { if (firstError == null) firstError = it.message ?: "Could not delete" }
+            }
+            _messages.tryEmit(if (ok == sids.size) "Deleted $ok recordings" else "Deleted $ok of ${sids.size}: $firstError")
+            refresh()
+        }
+    }
+
     fun download(sid: String) {
         viewModelScope.launch {
             SessionDownloads.start(getApplication(), prefs.flow.first(), sid)
