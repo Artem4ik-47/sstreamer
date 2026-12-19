@@ -21,87 +21,132 @@ Android app (Kotlin, Compose, Material 3)          Server (Python, aiortc)
 
 ## 1. Install the server
 
-### What you need
-* A Linux server with **systemd**, root access, a public IP, **≥ 4 GB RAM** (Parakeet uses
-  ~1.1 GB, Whisper about 2 GB), ~2 GB free disk (+ ~2 GB if you add Whisper) and a few CPU cores. Tested on Fedora 44 (12 vCPU, no GPU). The
-  installer also supports Debian/Ubuntu (`apt`) and RHEL-likes (`dnf`/`yum`).
-* Outbound internet on the server (GitHub, PyPI, Hugging Face for Whisper).
+The installer (`server/install.sh`) only does the parts that work the same everywhere: it sets
+the app up **in the folder it lives in** (Python environment, config, access token, models).
+Everything that depends on your distribution or provider (packages, firewall, users, systemd) is
+done by hand in the steps below.
 
-### Install
-On the server, as root:
+### Prerequisites
+
+* A Linux server with a **public IP**, **≥ 4 GB RAM** (Parakeet uses ~1.1 GB, Whisper about
+  2 GB), ~2 GB free disk (+ ~2 GB if you add Whisper) and a few CPU cores. No GPU needed.
+  Tested on Fedora 44 (12 vCPU).
+* Outbound internet on the server: GitHub (code and models), PyPI, and Hugging Face for Whisper.
+* These programs: **`git`, `curl`, `tar`, `bzip2`** and **[`uv`](https://docs.astral.sh/uv/)**.
+  `uv` downloads the right Python (3.12) by itself, so you don't need to install Python.
+
+Install the first four with your package manager, for example:
 
 ```bash
-git clone https://github.com/Artem4ik-47/sstreamer.git
-cd sstreamer
-sudo bash server/install.sh
+sudo dnf install -y git curl tar bzip2          # Fedora / RHEL / Rocky / Alma
+sudo apt-get install -y git curl tar bzip2      # Debian / Ubuntu
 ```
 
-The script is safe to run any number of times. On the first run it:
+Install `uv` system-wide (so a service user can use it too):
 
-1. installs missing packages (`curl`, `rsync`, `tar`, `bzip2`) and [`uv`](https://docs.astral.sh/uv/);
-2. creates the `sstreamer` system user and copies the server to `/opt/sstreamer`;
-3. creates a Python 3.12 environment and installs the dependencies;
-4. downloads the speech models (≈ 0.5 GB);
-5. generates a random **access token** in `/opt/sstreamer/.env`;
-6. installs and starts the `sstreamer` systemd service (starts on boot, restarts on crash);
-7. waits for `/health` to answer and prints the **server URL and token** — write them down.
+```bash
+curl -LsSf https://astral.sh/uv/install.sh | sudo env UV_UNMANAGED_INSTALL=/usr/local/bin sh
+uv --version
+```
 
-Options (put them after the script name):
+### Step 1 – get the code and run the installer
 
-| Option | Meaning |
-|---|---|
-| `--port 9000` | HTTP port on the first install (default `8080`) |
-| `--whisper` | also install faster-whisper, to be able to use the Whisper backend |
-| `--open-firewall` | open the port in `firewalld`/`ufw` (TCP port + UDP `1024-65535`) |
-| `--upgrade-deps` | upgrade all Python packages to the newest versions |
-| `--no-pull` | don't `git pull` first |
-| `--no-service` | don't create the systemd service (containers / testing) |
+Pick a folder for the app (here `/opt/sstreamer`) and a user to run it. On SELinux systems
+(Fedora, RHEL) keep it under `/opt`, not `/home`, or the service may be refused execution.
 
-If you can't use `git` on the server, copy the `server/` folder yourself (`scp -r server root@HOST:/tmp/s`)
-and run `bash /tmp/s/install.sh`. From your own computer, `server/deploy/deploy.sh <ssh-host>` does
-exactly that over SSH.
+```bash
+sudo useradd --system --create-home --home-dir /opt/sstreamer --shell /usr/sbin/nologin sstreamer
+sudo -u sstreamer git clone https://github.com/Artem4ik-47/sstreamer.git /opt/sstreamer/repo
+cd /opt/sstreamer/repo/server
+sudo -u sstreamer env PATH=/usr/local/bin:/usr/bin:/bin bash install.sh
+```
 
-### Open the network ports
-The phone needs two things to reach the server:
+(For a quick try you can skip the user and run everything as yourself in any folder:
+`git clone … && cd sstreamer/server && bash install.sh`.)
+
+The installer:
+
+1. creates the Python environment `.venv` and installs the dependencies;
+2. creates `config.toml` from `config.example.toml`;
+3. generates a random access token in `.env` and **prints it once** — write it down;
+4. downloads the speech models (≈ 0.5 GB).
+
+Options: `--port 9000` (HTTP port, default 8080), `--whisper` (also install faster-whisper, see
+below), `--upgrade-deps` (upgrade all Python packages), `--help`.
+
+### Step 2 – try it by hand
+
+```bash
+cd /opt/sstreamer/repo/server
+sudo -u sstreamer bash -c 'set -a; . ./.env; set +a; exec .venv/bin/python -m sstreamer'
+```
+
+In a second terminal: `curl http://127.0.0.1:8080/health` should return
+`{"status": "ok", "backend": "parakeet-tdt-0.6b-v3", ...}`. Stop it with Ctrl+C.
+
+### Step 3 – open the network ports
+
+The phone needs:
 
 * **TCP `8080`** (or your `--port`) — signaling and the health check;
 * **UDP, high ports** — the audio itself. WebRTC picks random UDP ports (1024–65535), so allow
-  inbound UDP in general.
+  inbound UDP broadly.
 
-If your provider has a firewall/security-group panel, open them there. For the server's own
-firewall use `--open-firewall`. Check from your computer:
+Open them in your **provider's firewall / security-group panel** (if it has one) **and** in the
+server's own firewall if one is active:
 
 ```bash
-curl http://SERVER_IP:8080/health      # → {"status": "ok", "backend": "parakeet-tdt-0.6b-v3", ...}
+# firewalld (Fedora, RHEL)
+sudo firewall-cmd --permanent --add-port=8080/tcp --add-port=1024-65535/udp && sudo firewall-cmd --reload
+# ufw (Ubuntu)
+sudo ufw allow 8080/tcp && sudo ufw allow 1024:65535/udp
 ```
+
+Find the server's public IP in the provider panel or with `curl -4 ifconfig.me`. From your own
+computer check: `curl http://SERVER_IP:8080/health` (start the server first, step 2 or 4).
+
+### Step 4 – run it as a service (systemd)
+
+This starts it on boot and restarts it if it crashes. Run from the `server` folder:
+
+```bash
+sed -e "s|@DIR@|$PWD|g" -e "s|@USER@|sstreamer|g" deploy/sstreamer.service \
+  | sudo tee /etc/systemd/system/sstreamer.service >/dev/null
+sudo systemctl daemon-reload
+sudo systemctl enable --now sstreamer
+systemctl status sstreamer
+```
+
+Without systemd, run the command from step 2 in `tmux`/`screen` or with your init system of choice.
 
 ### Update (code and models)
-Run the same thing again:
 
 ```bash
-cd sstreamer && sudo bash server/install.sh
+cd /opt/sstreamer/repo
+sudo -u sstreamer git pull
+cd server && sudo -u sstreamer env PATH=/usr/local/bin:/usr/bin:/bin bash install.sh
+sudo systemctl restart sstreamer
 ```
 
-It pulls the latest code, refreshes the dependencies, and **checks the model files against the
-upstream copies** (the Parakeet model and Silero VAD are re-downloaded only if the published file
-changed; the Whisper model is refreshed from Hugging Face when that backend is configured). The
-service is restarted only if something changed. Your `config.toml`, token, transcripts and
-recordings are never touched. New default settings land in `/opt/sstreamer/config.example.toml`;
-compare it with your `config.toml` after an update.
+Running `install.sh` again refreshes the dependencies and **checks the model files against the
+upstream copies**: the Parakeet model and Silero VAD are re-downloaded only if the published file
+changed, and the Whisper model is refreshed from Hugging Face when that backend is configured.
+Your `config.toml`, token, transcripts and recordings are never touched. New default settings
+appear in `config.example.toml` — compare it with your `config.toml` after an update.
 
 ### Daily operation
 
 | What | Command |
 |---|---|
 | Status | `systemctl status sstreamer` |
-| Stop / start / restart | `systemctl stop\|start\|restart sstreamer` |
-| Don't start at boot / start at boot | `systemctl disable --now sstreamer` / `systemctl enable --now sstreamer` |
+| Stop / start / restart | `sudo systemctl stop\|start\|restart sstreamer` |
+| Don't start at boot / start at boot | `sudo systemctl disable --now sstreamer` / `sudo systemctl enable --now sstreamer` |
 | Live logs | `journalctl -u sstreamer -f` |
-| Show the token | `cat /opt/sstreamer/.env` |
-| Change the token | edit `/opt/sstreamer/.env`, then `systemctl restart sstreamer` |
+| Show the token | `sudo cat /opt/sstreamer/repo/server/.env` |
+| Change the token | edit `.env` in the `server` folder, then restart the service |
 
 ### Configuration
-`/opt/sstreamer/config.toml` (restart the service after editing):
+`server/config.toml` (restart the service after editing):
 
 ```toml
 [server]
@@ -118,13 +163,14 @@ partial_interval = 1.0      # seconds between live "partial" results, 0 = off
 enabled = true              # save the full audio as .wav
 ```
 
-**Switch the model:** set `backend = "whisper"` (run the installer once with `--whisper` first),
-restart the service. Set it back to `"parakeet"` to return. Whisper hallucination guards
-(VAD filter, no `condition_on_previous_text`, probability thresholds, a phantom-phrase filter) are
-enabled and configurable under `[asr.whisper]` and `asr.phantom_phrases`.
+**Switch the model:** run the installer once with `--whisper`, set `backend = "whisper"`, restart
+the service. Set it back to `"parakeet"` to return. Whisper is about 3× slower than real time on
+a small CPU, so Parakeet is the practical choice. Whisper's hallucination guards (VAD filter, no
+`condition_on_previous_text`, probability thresholds, a phantom-phrase filter) are enabled and
+configurable under `[asr.whisper]` and `asr.phantom_phrases`.
 
 ### Where the results are
-In `/opt/sstreamer/transcripts/`, three files per streaming session, named
+In `server/transcripts/`, three files per streaming session, named
 `<YYYYMMDD_HHMMSS>_<session-id>`:
 
 * `.txt` — one recognized utterance per line;
@@ -134,9 +180,9 @@ In `/opt/sstreamer/transcripts/`, three files per streaming session, named
 
 ### Uninstall
 ```bash
-systemctl disable --now sstreamer
-rm /etc/systemd/system/sstreamer.service && systemctl daemon-reload
-rm -rf /opt/sstreamer && userdel sstreamer
+sudo systemctl disable --now sstreamer
+sudo rm /etc/systemd/system/sstreamer.service && sudo systemctl daemon-reload
+sudo rm -rf /opt/sstreamer && sudo userdel sstreamer
 ```
 
 ---
@@ -168,7 +214,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 ### Set up the app
 1. Open **sstreamer**; the settings sheet opens on first launch (or tap ⚙).
 2. **Server URL:** `http://SERVER_IP:8080` — the address printed by the installer.
-3. **Access token:** the token from the installer / `/opt/sstreamer/.env`.
+3. **Access token:** the token from the installer / `server/.env`.
 4. Tap **Test connection** — it should say `Connected: parakeet-tdt-0.6b-v3 · 0 active`. Then **Save**.
 5. Tap the big **mic** button, allow the **microphone** and **notification** permissions, and talk.
    Grey italic text is the live guess; a card appears when you pause. Tap the button again to stop.
@@ -189,18 +235,19 @@ screen off. Menu (⋮): copy all text, clear the list.
 
 | Symptom | Check |
 |---|---|
-| *Test connection* fails | TCP port blocked → provider firewall / `--open-firewall`; wrong URL; `systemctl status sstreamer` |
-| "Wrong token" | The token in the app must match `/opt/sstreamer/.env` exactly (no spaces) |
-| Stuck on *Connecting…* then disconnects | UDP is blocked → allow inbound UDP on the server/provider firewall |
-| Connected, but no text | Listen to the newest `.wav` in `transcripts/`; look at `journalctl -u sstreamer \| grep "input level"` (a very low `rms` or `vad speech 0%` means the phone sends silence/too quiet). Try the *Voice processing* switch the other way |
+| *Test connection* fails | TCP port blocked → provider/server firewall (step 3); wrong URL; `systemctl status sstreamer` |
+| "Wrong token" | The token in the app must match `server/.env` exactly (no spaces) |
+| Stuck on *Connecting…* then disconnects | UDP is blocked → allow inbound UDP on the server and provider firewall (step 3) |
+| Connected, but no text | Listen to the newest `.wav` in `server/transcripts/`; look at `journalctl -u sstreamer \| grep "input level"` (a very low `rms` or `vad speech 0%` means the phone sends silence/too quiet). Try the *Voice processing* switch the other way |
 | Text appears late | Normal: the final text arrives after a ~0.6 s pause; grey "partial" text is the live guess |
 | Whisper is very slow | Expected on a small CPU; use `parakeet` |
-| Installer fails to download models | Check outbound access to `github.com`; re-run it, it resumes where it stopped |
+| Installer fails to download models | Check outbound access to `github.com`; just run it again |
+| Service fails with `status=203/EXEC` or *permission denied* | SELinux: install under `/opt`, not `/home`; make sure the service user owns the folder |
 
 Test the server without a phone (from the server or any machine with the Python packages):
 
 ```bash
-cd /opt/sstreamer && .venv/bin/python scripts/test_client.py http://127.0.0.1:8080 "$(cut -d= -f2 .env)" some.wav
+cd server && .venv/bin/python scripts/test_client.py http://127.0.0.1:8080 "$(cut -d= -f2 .env)" some.wav
 ```
 Add a second or two of silence at the end of the file: finals are emitted when the VAD hears a pause.
 

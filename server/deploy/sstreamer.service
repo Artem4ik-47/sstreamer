@@ -1,14 +1,15 @@
+# Template: replace @DIR@ (install directory) and @USER@ (the user that owns it), see README.
 [Unit]
 Description=sstreamer WebRTC audio transcription server
 After=network-online.target
 Wants=network-online.target
 
 [Service]
-User=sstreamer
-Group=sstreamer
-WorkingDirectory=/opt/sstreamer
-EnvironmentFile=/opt/sstreamer/.env
-ExecStart=/opt/sstreamer/.venv/bin/python -m sstreamer -c /opt/sstreamer/config.toml
+User=@USER@
+Group=@USER@
+WorkingDirectory=@DIR@
+EnvironmentFile=@DIR@/.env
+ExecStart=@DIR@/.venv/bin/python -m sstreamer -c @DIR@/config.toml
 Restart=always
 RestartSec=3
 # sstreamer is CPU heavy; keep the rest of the box responsive

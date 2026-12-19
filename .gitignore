@@ -15,3 +15,8 @@ apk_keys/
 *.keystore
 release/
 *.apk
+# server runtime state (the installer creates these inside server/)
+server/config.toml
+server/.env
+server/python/
+server/.cache/
