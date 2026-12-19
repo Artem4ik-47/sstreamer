@@ -8,7 +8,7 @@ Android app (Kotlin, Compose, Material 3)          Server (Python, aiortc)
  mic → WebRTC Opus ──────── SRTP/UDP ────────────▶ resample 16 kHz → Silero VAD → ASR model
  POST /offer (SDP + token) ─ HTTP :8080 ─────────▶ SDP answer
  live text ◀──────── data channel "transcript" ─── {"type":"partial"|"final", ...}
-                                                    └▶ transcripts/<time>_<session>.{wav,jsonl,txt}
+                                                    └▶ transcripts/<time>_<session>.{wav,jsonl,<model>.txt}
 ```
 
 * **Two models, chosen in the app** (Parakeet, Whisper, or both at once):
@@ -37,9 +37,8 @@ done by hand in the steps below.
 
 * A Linux server with a **public IP**, no GPU. Sizing: Parakeet alone needs ~1.5 GB RAM, ~2 GB
   disk and 4+ cores; with Whisper add ~2.5 GB RAM, ~2 GB disk and 16 cores. The default config loads
-  both models (tested on 48 vCPU / 31 GB); on a server with fewer than 16 cores the installer enables
-  Parakeet only.
-  Tested on Fedora 44 (12 vCPU).
+  both models; on a server with fewer than 16 cores the installer enables Parakeet only. Tested on
+  Fedora 44 with 48 vCPU / 31 GB RAM (Parakeet alone also ran fine on 12 vCPU / 15 GB).
 * Outbound internet on the server: GitHub (code and models), PyPI, and Hugging Face for Whisper.
 * These programs: **`git`, `curl`, `tar`, `bzip2`** and **[`uv`](https://docs.astral.sh/uv/)**.
   `uv` downloads the right Python (3.12) by itself, so you don't need to install Python.
@@ -189,7 +188,7 @@ thresholds, a phantom-phrase filter) are enabled and configurable under `[asr.wh
 `asr.phantom_phrases`.
 
 ### Where the results are
-In `server/transcripts/`, three files per streaming session, named
+In `server/transcripts/`, these files are written per streaming session, named
 `<YYYYMMDD_HHMMSS>_<session-id>`:
 
 * `.parakeet.txt`, `.whisper.txt` — one recognized utterance per line, one file per model used;
@@ -245,7 +244,8 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
    fills in under "Transcribing…" a few seconds later. Tap the button again to stop.
 
 Streaming runs in a foreground service (you'll see a notification), so it keeps going with the
-screen off.
+screen off. The menu (⋮) copies all text or clears the list. The app version (shown at the bottom
+of the settings sheet) is `0.2.<number of git commits>`, so it rises with every update you build.
 
 ### Listening to and saving a chunk
 Every card has two small buttons on the right:
@@ -259,7 +259,7 @@ The audio is cut from the session recording on the server, so it needs `[recordi
 (the buttons are hidden when recording is off). The file is the **16 kHz mono WAV exactly as the
 server received it**, with ~0.15 s of padding on each side. Note that playing a chunk through the
 phone's speaker while it is still streaming is picked up by the microphone and ends up in the live
-recording and transcript. Menu (⋮): copy all text, clear the list.
+recording and transcript.
 
 ### The "Voice processing" switch
 * **Off (default):** raw microphone. Use this to transcribe **sound that plays from the phone
