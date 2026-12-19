@@ -172,6 +172,7 @@ class Session:
         self._chains[runner.name] = fut
         dur = len(audio) / SAMPLE_RATE
         res = None
+        took = 0.0
         try:
             if prev is not None:
                 await prev
@@ -190,7 +191,8 @@ class Session:
             text = ""
         msg = {"type": "final", "model": runner.name, "seg": seg, "text": text,
                "lang": res.lang if res is not None else "",
-               "start": round(start, 2), "end": round(start + dur, 2), "ts": time.time()}
+               "start": round(start, 2), "end": round(start + dur, 2), "ts": time.time(),
+               "took": round(took, 2)}  # seconds the model spent decoding this segment
         if text:
             self.store.append(msg)
         # always answer, even with empty text, so the app can clear its "transcribing…" state

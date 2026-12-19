@@ -82,6 +82,7 @@ class StreamService : Service() {
                 }
                 "final" -> StreamRepository.addFinal(
                     j.optString("model", "parakeet"), j.optInt("seg", -1), j.optString("text"), j.optString("lang"),
+                    j.optDouble("took", -1.0),
                 )
             }
         }

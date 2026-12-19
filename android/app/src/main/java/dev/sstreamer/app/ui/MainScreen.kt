@@ -273,6 +273,8 @@ private fun modelLabel(model: String) = when (model) {
     else -> model.replaceFirstChar { it.uppercase() }
 }
 
+private fun tookLabel(seconds: Double?) = seconds?.let { "%.1f s".format(it) }
+
 private fun exportText(items: List<TranscriptItem>): String = items.joinToString("\n\n") { item ->
     val rows = item.models.mapNotNull { m -> item.texts[m]?.takeIf(String::isNotBlank)?.let { m to it } }
     if (item.models.size > 1) rows.joinToString("\n") { (m, t) -> "[${modelLabel(m)}] $t" }
@@ -291,11 +293,21 @@ private fun TranscriptCard(item: TranscriptItem) {
                 val text = item.texts[m]
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (multi) {
-                        Text(
-                            modelLabel(m),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                modelLabel(m),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            tookLabel(item.took[m])?.let {
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    it,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
                     }
                     when {
                         m in item.pending -> {
@@ -322,6 +334,16 @@ private fun TranscriptCard(item: TranscriptItem) {
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (!multi) {
+                    tookLabel(item.took[item.models.first()])?.let {
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            "· $it",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
                 if (item.lang.isNotBlank()) {
                     Spacer(Modifier.width(8.dp))
                     Surface(

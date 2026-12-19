@@ -15,6 +15,8 @@ data class TranscriptItem(
     val models: List<String>,
     /** Finished texts by model name (blank = the model heard no speech). */
     val texts: Map<String, String> = emptyMap(),
+    /** Seconds each model spent decoding this utterance. */
+    val took: Map<String, Double> = emptyMap(),
     /** Models that have not answered yet. */
     val pending: Set<String> = emptySet(),
     val lang: String = "",
@@ -68,7 +70,7 @@ object StreamRepository {
 
     /** A model finished a segment. Cards whose models all returned nothing are dropped. */
     @Synchronized
-    fun addFinal(model: String, seg: Int, text: String, lang: String) = _state.update { st ->
+    fun addFinal(model: String, seg: Int, text: String, lang: String, took: Double) = _state.update { st ->
         var id = segIds[seg]
         var items = st.items
         if (id == null) {  // server did not announce the segment (older server): create the card now
@@ -79,6 +81,7 @@ object StreamRepository {
         val updated = items.map { item ->
             if (item.id != id) item else item.copy(
                 texts = item.texts + (model to text),
+                took = if (took >= 0) item.took + (model to took) else item.took,
                 pending = item.pending - model,
                 lang = item.lang.ifBlank { lang },
             )
