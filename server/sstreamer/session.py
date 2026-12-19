@@ -72,6 +72,8 @@ class Session:
         self._tasks: set[asyncio.Task] = set()
         self._seg = 0  # number of the next speech segment
         self._chains: dict[str, asyncio.Future] = {}  # keeps finals of each model in order
+        self.stopped = False  # no more audio is accepted (set by close())
+        self.finishing = False  # a graceful stop is under way
 
     # ---- output -------------------------------------------------------
     def _send(self, msg: dict) -> None:
@@ -86,7 +88,7 @@ class Session:
 
     # ---- audio input --------------------------------------------------
     def record(self, pcm16: np.ndarray) -> None:
-        if self.recorder is not None:
+        if self.recorder is not None and not self.stopped:
             self.recorder.write(pcm16)
 
     def _log_level(self, samples: np.ndarray) -> None:
@@ -118,6 +120,8 @@ class Session:
 
     def feed(self, samples: np.ndarray) -> None:
         """samples: float32 mono 16 kHz. Called from the event loop."""
+        if self.stopped:
+            return
         self._log_level(samples)
         self._pending = np.concatenate([self._pending, samples])
         while len(self._pending) >= VAD_WINDOW:
@@ -201,13 +205,19 @@ class Session:
 
     async def close(self) -> None:
         """Flush remaining audio and wait for pending decodes."""
-        try:
-            self.vad.flush()
-            self.feed(np.zeros(0, dtype=np.float32))
-        except Exception:
-            log.exception("flush failed")
+        if not self.stopped:
+            try:
+                self.vad.flush()
+                self.feed(np.zeros(0, dtype=np.float32))
+            except Exception:
+                log.exception("flush failed")
+            self.stopped = True  # later audio (the line is still open) is ignored
         if self._tasks:
             await asyncio.gather(*self._tasks, return_exceptions=True)
         if self.recorder is not None:
             self.recorder.close()
             self.recorder = None
+
+    def send_done(self) -> None:
+        """Tell the app that every result of this session has been sent."""
+        self._send({"type": "done"})

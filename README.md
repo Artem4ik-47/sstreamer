@@ -245,7 +245,11 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
    greyed out. Then **Save**. You can change this before every recording.
 6. Tap the big **mic** button, allow the **microphone** and **notification** permissions, and talk.
    Grey italic text is Parakeet's live guess; a card appears when you pause, and Whisper's text
-   fills in under "Transcribing…" a few seconds later. Tap the button again to stop.
+   fills in under "Transcribing…" a few seconds later. Tap the button again to stop: the microphone
+   is released at once, and the status shows **Finishing…** while the server completes the
+   utterances it is still decoding (Whisper can need 10-20 s per utterance), so their text still
+   appears. Tap the button once more to stop immediately (anything unfinished stays saved on the
+   server and can be read in the Recordings tab); the app also gives up after 3 minutes.
 
 Streaming runs in a foreground service (you'll see a notification), so it keeps going with the
 screen off. The menu (⋮) copies all text or clears the list. The app version (shown at the bottom

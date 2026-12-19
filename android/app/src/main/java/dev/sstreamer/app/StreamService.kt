@@ -18,6 +18,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import org.webrtc.PeerConnection
@@ -28,12 +29,14 @@ class StreamService : Service() {
     private var client: WebRtcClient? = null
     private var job: Job? = null
     private var stopping = false
+    private var finishing = false
+    private var finishJob: Job? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_STOP -> stopStreaming(null)
+            ACTION_STOP -> stopRequested()
             else -> startStreaming()
         }
         return START_NOT_STICKY
@@ -42,6 +45,7 @@ class StreamService : Service() {
     private fun startStreaming() {
         if (job?.isActive == true) return
         stopping = false
+        finishing = false
         createChannel()
         ServiceCompat.startForeground(
             this, NOTIFICATION_ID, notification("Connecting…"),
@@ -70,10 +74,28 @@ class StreamService : Service() {
         }
     }
 
+    /** Stop pressed: wait for the results still being decoded, unless already waiting (then stop for real). */
+    private fun stopRequested() {
+        val c = client
+        if (finishing || c == null || StreamRepository.state.value.status != Status.Live) {
+            stopStreaming(null)
+            return
+        }
+        finishing = true
+        c.requestStop()
+        StreamRepository.setStatus(Status.Finishing)
+        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification("Finishing transcription…"))
+        finishJob = scope.launch {
+            delay(FINISH_TIMEOUT_MS)  // the server never said "done" (older server, or a stuck decode)
+            stopStreaming(null)
+        }
+    }
+
     private fun onMessage(j: org.json.JSONObject) {
         // callbacks arrive on WebRTC threads
         scope.launch {
             when (j.optString("type")) {
+                "done" -> if (finishing) stopStreaming(null)
                 "partial" -> StreamRepository.setPartial(j.optString("text"))
                 "segment" -> {
                     val arr = j.optJSONArray("models")
@@ -98,14 +120,14 @@ class StreamService : Service() {
         scope.launch {
             if (stopping) return@launch
             when (s) {
-                PeerConnection.PeerConnectionState.CONNECTED -> {
+                PeerConnection.PeerConnectionState.CONNECTED -> if (!finishing) {
                     StreamRepository.setStatus(Status.Live)
                     getSystemService(NotificationManager::class.java)
                         .notify(NOTIFICATION_ID, notification("Streaming to server"))
                 }
                 PeerConnection.PeerConnectionState.FAILED,
                 PeerConnection.PeerConnectionState.CLOSED,
-                PeerConnection.PeerConnectionState.DISCONNECTED -> stopStreaming("Connection lost")
+                PeerConnection.PeerConnectionState.DISCONNECTED -> stopStreaming(if (finishing) null else "Connection lost")
                 else -> {}
             }
         }
@@ -114,9 +136,11 @@ class StreamService : Service() {
     private fun stopStreaming(error: String?) {
         if (stopping) return
         stopping = true
+        finishJob?.cancel()
         job?.cancel()
         client?.close()
         client = null
+        StreamRepository.abandonPending()
         if (error != null) StreamRepository.setStatus(Status.Error, error) else StreamRepository.setStatus(Status.Idle)
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -159,6 +183,7 @@ class StreamService : Service() {
         private const val CHANNEL_ID = "stream"
         private const val NOTIFICATION_ID = 1
         const val ACTION_STOP = "dev.sstreamer.app.STOP"
+        private const val FINISH_TIMEOUT_MS = 180_000L
 
         fun start(context: Context) =
             ContextCompat.startForegroundService(context, Intent(context, StreamService::class.java))

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -47,6 +48,15 @@ class PeerManager:
             session.channel = channel
             log.info("[%s] data channel %r", sid, channel.label)
 
+            @channel.on("message")
+            def on_message(message):
+                try:
+                    kind = json.loads(message).get("type") if isinstance(message, str) else None
+                except ValueError:
+                    kind = None
+                if kind == "stop":  # the app stopped recording but wants the results that are still coming
+                    asyncio.ensure_future(self._finish(session, pc))
+
         @pc.on("connectionstatechange")
         async def on_state():
             log.info("[%s] connection state: %s", sid, pc.connectionState)
@@ -64,6 +74,21 @@ class PeerManager:
         await pc.setRemoteDescription(RTCSessionDescription(sdp=sdp, type=type_))
         await pc.setLocalDescription(await pc.createAnswer())
         return pc.localDescription
+
+    async def _finish(self, session: Session, pc: RTCPeerConnection) -> None:
+        """Graceful end: decode what is left, send it, say "done", then hang up."""
+        if session.finishing:
+            return
+        session.finishing = True
+        log.info("[%s] stop requested by the app, finishing pending decodes", session.id)
+        try:
+            await session.close()
+            session.send_done()
+            await asyncio.sleep(0.5)  # let the data channel flush before the connection goes away
+        except Exception:
+            log.exception("[%s] graceful stop failed", session.id)
+        finally:
+            await pc.close()
 
     async def _consume(self, track, session: Session, pc: RTCPeerConnection) -> None:
         resampler = av.AudioResampler(format="s16", layout="mono", rate=SAMPLE_RATE)

@@ -5,7 +5,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
-enum class Status { Idle, Connecting, Live, Error }
+/** Finishing = recording stopped, still waiting for the server's last results. */
+enum class Status { Idle, Connecting, Live, Finishing, Error }
 
 /** Where a chunk's audio lives on the server: session id and time range in seconds. */
 data class ChunkRef(val session: String?, val start: Double, val end: Double) {
@@ -26,6 +27,8 @@ data class TranscriptItem(
     val took: Map<String, Double> = emptyMap(),
     /** Models that have not answered yet. */
     val pending: Set<String> = emptySet(),
+    /** Models whose result never arrived because the connection ended first (it is saved on the server). */
+    val lost: Set<String> = emptySet(),
     val lang: String = "",
 )
 
@@ -59,7 +62,11 @@ object StreamRepository {
         it.copy(
             status = status,
             error = error,
-            liveSince = if (status == Status.Live) System.currentTimeMillis() else 0L,
+            liveSince = when (status) {
+                Status.Live -> System.currentTimeMillis()
+                Status.Finishing -> it.liveSince
+                else -> 0L
+            },
             level = if (status == Status.Live) it.level else 0f,
             partial = if (status == Status.Live) it.partial else "",
         )
@@ -100,6 +107,13 @@ object StreamRepository {
         }.filterNot { it.id == id && it.pending.isEmpty() && it.texts.values.all(String::isBlank) }
         st.copy(items = updated, partial = if (text.isNotBlank()) "" else st.partial,
             lastSession = chunk?.session ?: st.lastSession)
+    }
+
+    /** The connection is gone: results still outstanding will not arrive on this screen any more. */
+    @Synchronized
+    fun abandonPending() = _state.update { st ->
+        if (st.items.none { it.pending.isNotEmpty() }) st
+        else st.copy(items = st.items.map { if (it.pending.isEmpty()) it else it.copy(lost = it.lost + it.pending, pending = emptySet()) })
     }
 
     fun setLevel(level: Float) = _state.update { it.copy(level = level) }

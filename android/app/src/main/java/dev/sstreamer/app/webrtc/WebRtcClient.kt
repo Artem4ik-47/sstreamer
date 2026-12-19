@@ -129,6 +129,19 @@ class WebRtcClient(
         pc.setRemoteAwait(SessionDescription(SessionDescription.Type.ANSWER, answer))
     }
 
+    /**
+     * Graceful stop: tell the server we are done, stop sending audio (this also releases the microphone)
+     * and keep the connection open so results that are still being decoded can arrive.
+     * The server answers with a "done" message when everything has been sent.
+     */
+    fun requestStop() {
+        runCatching {
+            val msg = "{\"type\":\"stop\"}".toByteArray(StandardCharsets.UTF_8)
+            channel?.send(DataChannel.Buffer(java.nio.ByteBuffer.wrap(msg), false))
+        }
+        runCatching { pc?.senders?.forEach { it.setTrack(null, false) } }
+    }
+
     fun close() {
         runCatching { channel?.close() }
         runCatching { channel?.dispose() }

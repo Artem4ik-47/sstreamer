@@ -243,6 +243,7 @@ private fun StatusRow(state: StreamUiState) {
             val sec = ((now - state.liveSince) / 1000).coerceAtLeast(0)
             "Live · %02d:%02d".format(sec / 60, sec % 60) to Color(0xFFE5484D)
         }
+        Status.Finishing -> "Finishing… tap ■ to stop now" to MaterialTheme.colorScheme.tertiary
         Status.Error -> "Disconnected" to MaterialTheme.colorScheme.error
     }
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.Center) {
@@ -253,7 +254,7 @@ private fun StatusRow(state: StreamUiState) {
                 Box(
                     Modifier
                         .size(10.dp)
-                        .alpha(if (state.status == Status.Live || state.status == Status.Connecting) dotAlpha else 1f)
+                        .alpha(if (state.status == Status.Live || state.status == Status.Connecting || state.status == Status.Finishing) dotAlpha else 1f)
                         .background(dot, CircleShape)
                 )
             },
@@ -359,6 +360,12 @@ internal fun TranscriptCard(
                             )
                             LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 2.dp))
                         }
+                        m in item.lost -> Text(
+                            "Stopped before this finished - it is saved on the server (Recordings tab)",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontStyle = FontStyle.Italic,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                         text.isNullOrBlank() -> Text(
                             "No speech recognised",
                             style = MaterialTheme.typography.bodyMedium,
@@ -464,7 +471,7 @@ private fun EmptyState(status: Status, modifier: Modifier) {
 
 @Composable
 private fun MicButton(state: StreamUiState, onClick: () -> Unit) {
-    val active = state.status == Status.Live || state.status == Status.Connecting
+    val active = state.status == Status.Live || state.status == Status.Connecting || state.status == Status.Finishing
     val container by animateColorAsState(
         if (active) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.primaryContainer,
         label = "fab",
