@@ -36,21 +36,22 @@ def guess_lang(text: str) -> str:
 KNOWN_MODELS = ("parakeet", "whisper")
 
 
+def create_recognizer_named(cfg: Config, name: str) -> Recognizer:
+    """Load one model by the name clients ask for."""
+    if name == "parakeet":
+        from .parakeet import ParakeetRecognizer
+
+        return ParakeetRecognizer(cfg)
+    if name == "whisper":
+        from .whisper import WhisperRecognizer
+
+        return WhisperRecognizer(cfg)
+    raise ValueError(f"unknown model in asr.enabled: {name!r} (use {', '.join(KNOWN_MODELS)})")
+
+
 def create_recognizers(cfg: Config) -> dict[str, Recognizer]:
     """Load every model listed in asr.enabled. Keys are the names clients ask for."""
-    out: dict[str, Recognizer] = {}
-    for name in cfg.enabled_models():
-        if name == "parakeet":
-            from .parakeet import ParakeetRecognizer
-
-            out[name] = ParakeetRecognizer(cfg)
-        elif name == "whisper":
-            from .whisper import WhisperRecognizer
-
-            out[name] = WhisperRecognizer(cfg)
-        else:
-            raise ValueError(f"unknown model in asr.enabled: {name!r} (use {', '.join(KNOWN_MODELS)})")
-    return out
+    return {name: create_recognizer_named(cfg, name) for name in cfg.enabled_models()}
 
 
 def create_recognizer(cfg: Config) -> Recognizer:

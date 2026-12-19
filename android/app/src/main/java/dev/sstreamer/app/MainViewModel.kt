@@ -97,16 +97,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _warming = MutableStateFlow(false)
     val warmingUp: StateFlow<Boolean> = _warming
 
-    /** Reads /health; while the server reports it is warming up, keeps checking every 2 s. */
+    /** Polls /health: every 1.5 s while the server is warming up, every 8 s otherwise. */
     suspend fun refreshModels(url: String) {
         if (url.isBlank()) return
-        while (true) {
+        while (true) {  // runs until the caller's coroutine is cancelled (screen closed / url or status changed)
             val h = runCatching { WebRtcClient.health(url) }.getOrNull()
             _available.value = h?.models
             _recording.value = h?.recording
             _warming.value = h?.warming == true
-            if (h?.warming != true) return
-            kotlinx.coroutines.delay(2000)
+            kotlinx.coroutines.delay(if (h?.warming == true) 1500 else 8000)
         }
     }
 
