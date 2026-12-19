@@ -77,6 +77,7 @@ class Session:
     def _send(self, msg: dict) -> None:
         ch = self.channel
         if ch is not None and ch.readyState == "open":
+            msg.setdefault("session", self.id)  # lets the app fetch this chunk's audio later
             ch.send(json.dumps(msg, ensure_ascii=False))
 
     def _is_phantom(self, text: str) -> bool:

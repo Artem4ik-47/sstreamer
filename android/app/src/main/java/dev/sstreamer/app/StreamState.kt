@@ -7,6 +7,11 @@ import kotlinx.coroutines.flow.update
 
 enum class Status { Idle, Connecting, Live, Error }
 
+/** Where a chunk's audio lives on the server: session id and time range in seconds. */
+data class ChunkRef(val session: String?, val start: Double, val end: Double) {
+    val seconds: Double get() = end - start
+}
+
 /** One utterance (a speech segment). Each selected model fills in its own text. */
 data class TranscriptItem(
     val id: Long,
@@ -15,8 +20,8 @@ data class TranscriptItem(
     val models: List<String>,
     /** Finished texts by model name (blank = the model heard no speech). */
     val texts: Map<String, String> = emptyMap(),
-    /** Length of the audio chunk in seconds, when known. */
-    val chunkSeconds: Double? = null,
+    /** The audio chunk (length and server location), when known. */
+    val chunk: ChunkRef? = null,
     /** Seconds each model spent decoding this utterance. */
     val took: Map<String, Double> = emptyMap(),
     /** Models that have not answered yet. */
@@ -61,24 +66,24 @@ object StreamRepository {
 
     /** A speech segment was closed on the server: show its card right away. */
     @Synchronized
-    fun addSegment(seg: Int, models: List<String>, chunkSeconds: Double?) = _state.update {
+    fun addSegment(seg: Int, models: List<String>, chunk: ChunkRef?) = _state.update {
         val id = nextId++
         segIds[seg] = id
         it.copy(
-            items = it.items + TranscriptItem(id, System.currentTimeMillis(), models, chunkSeconds = chunkSeconds, pending = models.toSet()),
+            items = it.items + TranscriptItem(id, System.currentTimeMillis(), models, chunk = chunk, pending = models.toSet()),
             partial = "",
         )
     }
 
     /** A model finished a segment. Cards whose models all returned nothing are dropped. */
     @Synchronized
-    fun addFinal(model: String, seg: Int, text: String, lang: String, took: Double, chunkSeconds: Double?) = _state.update { st ->
+    fun addFinal(model: String, seg: Int, text: String, lang: String, took: Double, chunk: ChunkRef?) = _state.update { st ->
         var id = segIds[seg]
         var items = st.items
         if (id == null) {  // server did not announce the segment (older server): create the card now
             id = nextId++
             if (seg >= 0) segIds[seg] = id
-            items = items + TranscriptItem(id, System.currentTimeMillis(), listOf(model), chunkSeconds = chunkSeconds, pending = setOf(model))
+            items = items + TranscriptItem(id, System.currentTimeMillis(), listOf(model), chunk = chunk, pending = setOf(model))
         }
         val updated = items.map { item ->
             if (item.id != id) item else item.copy(
@@ -86,7 +91,7 @@ object StreamRepository {
                 took = if (took >= 0) item.took + (model to took) else item.took,
                 pending = item.pending - model,
                 lang = item.lang.ifBlank { lang },
-                chunkSeconds = item.chunkSeconds ?: chunkSeconds,
+                chunk = item.chunk ?: chunk,
             )
         }.filterNot { it.id == id && it.pending.isEmpty() && it.texts.values.all(String::isBlank) }
         st.copy(items = updated, partial = if (text.isNotBlank()) "" else st.partial)

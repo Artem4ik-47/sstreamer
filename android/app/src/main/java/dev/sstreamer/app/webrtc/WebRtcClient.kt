@@ -181,7 +181,7 @@ class WebRtcClient(
             .build()
 
         /** What /health reports: the models the server has loaded. */
-        data class Health(val models: Set<String>, val summary: String)
+        data class Health(val models: Set<String>, val recording: Boolean, val summary: String)
 
         suspend fun health(baseUrl: String): Health = withContext(Dispatchers.IO) {
             val req = Request.Builder().url(baseUrl.trimEnd('/') + "/health").build()
@@ -191,7 +191,7 @@ class WebRtcClient(
                 val arr = j.optJSONArray("models")
                 val models = if (arr != null) (0 until arr.length()).map { arr.getString(it) }.toSet()
                 else setOf("parakeet")  // older server without the field
-                Health(models, "${models.joinToString(" + ")} · ${j.optInt("sessions")} active")
+                Health(models, j.optBoolean("recording", false), "${models.joinToString(" + ")} · ${j.optInt("sessions")} active")
             }
         }
     }

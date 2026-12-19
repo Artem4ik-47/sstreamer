@@ -196,7 +196,8 @@ In `server/transcripts/`, three files per streaming session, named
 * `.jsonl` — every result of every model with `model`, `seg` (utterance number, the same for both
   models), `lang`, `start`/`end` seconds from the session start and a Unix `ts`;
 * `.wav` — the full received audio, 16 kHz mono (~115 MB per hour). Nothing is deleted
-  automatically.
+  automatically. The app's Play/Download buttons fetch chunks from it with
+  `GET /audio/<session>?start=<s>&end=<s>` (needs the `Authorization: Bearer <token>` header).
 
 ### Uninstall
 ```bash
@@ -244,7 +245,21 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
    fills in under "Transcribing…" a few seconds later. Tap the button again to stop.
 
 Streaming runs in a foreground service (you'll see a notification), so it keeps going with the
-screen off. Menu (⋮): copy all text, clear the list.
+screen off.
+
+### Listening to and saving a chunk
+Every card has two small buttons on the right:
+
+* **Play** — fetches that chunk's audio from the server and plays it (tap again to stop; starting
+  another chunk stops the first). Chunks you have played before are cached on the phone.
+* **Download** — saves the chunk as a WAV file in **Downloads/sstreamer/** (on Android 8–9 in the
+  app's own downloads folder; the message tells you the path).
+
+The audio is cut from the session recording on the server, so it needs `[recording] enabled = true`
+(the buttons are hidden when recording is off). The file is the **16 kHz mono WAV exactly as the
+server received it**, with ~0.15 s of padding on each side. Note that playing a chunk through the
+phone's speaker while it is still streaming is picked up by the microphone and ends up in the live
+recording and transcript. Menu (⋮): copy all text, clear the list.
 
 ### The "Voice processing" switch
 * **Off (default):** raw microphone. Use this to transcribe **sound that plays from the phone

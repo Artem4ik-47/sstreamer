@@ -19,6 +19,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -34,10 +36,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CenterAlignedTopAppBar
@@ -77,6 +84,8 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.sstreamer.app.MainViewModel
+import dev.sstreamer.app.Phase
+import dev.sstreamer.app.PlaybackState
 import dev.sstreamer.app.Settings
 import dev.sstreamer.app.Status
 import dev.sstreamer.app.StreamUiState
@@ -93,6 +102,9 @@ fun MainScreen(vm: MainViewModel) {
     val state by vm.state.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
     val available by vm.availableModels.collectAsStateWithLifecycle()
+    val recordingAvailable by vm.recordingAvailable.collectAsStateWithLifecycle()
+    val playback by vm.playback.collectAsStateWithLifecycle()
+    val downloading by vm.downloading.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     var showSettings by remember { mutableStateOf(false) }
@@ -104,6 +116,7 @@ fun MainScreen(vm: MainViewModel) {
         if (s != null && !s.isComplete) showSettings = true
     }
     LaunchedEffect(settings?.url) { settings?.url?.let { vm.refreshModels(it) } }
+    LaunchedEffect(Unit) { vm.messages.collect { snackbar.showSnackbar(it) } }
     LaunchedEffect(state.error) {
         state.error?.let { snackbar.showSnackbar(it) }
     }
@@ -174,7 +187,12 @@ fun MainScreen(vm: MainViewModel) {
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
             StatusRow(state)
-            TranscriptList(state, Modifier.weight(1f))
+            TranscriptList(
+                state, Modifier.weight(1f),
+                audioEnabled = recordingAvailable != false,
+                playback = playback, downloading = downloading,
+                onPlay = vm::togglePlay, onDownload = vm::download,
+            )
         }
     }
 
@@ -236,7 +254,11 @@ private fun StatusRow(state: StreamUiState) {
 }
 
 @Composable
-private fun TranscriptList(state: StreamUiState, modifier: Modifier) {
+private fun TranscriptList(
+    state: StreamUiState, modifier: Modifier,
+    audioEnabled: Boolean, playback: PlaybackState, downloading: Set<Long>,
+    onPlay: (TranscriptItem) -> Unit, onDownload: (TranscriptItem) -> Unit,
+) {
     val listState = rememberLazyListState()
     val count = state.items.size + if (state.partial.isNotEmpty()) 1 else 0
     LaunchedEffect(count, state.partial) {
@@ -252,7 +274,13 @@ private fun TranscriptList(state: StreamUiState, modifier: Modifier) {
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 140.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        items(state.items, key = { it.id }) { TranscriptCard(it) }
+        items(state.items, key = { it.id }) {
+            TranscriptCard(
+                it, audioEnabled && it.chunk?.session != null,
+                playback.takeIf { p -> p.itemId == it.id }?.phase ?: Phase.Idle, it.id in downloading,
+                { onPlay(it) }, { onDownload(it) },
+            )
+        }
         if (state.partial.isNotEmpty()) {
             item(key = "partial") {
                 Text(
@@ -282,7 +310,11 @@ private fun exportText(items: List<TranscriptItem>): String = items.joinToString
 }.trim()
 
 @Composable
-private fun TranscriptCard(item: TranscriptItem) {
+@OptIn(ExperimentalLayoutApi::class)
+private fun TranscriptCard(
+    item: TranscriptItem, showAudio: Boolean, phase: Phase, downloading: Boolean,
+    onPlay: () -> Unit, onDownload: () -> Unit,
+) {
     val multi = item.models.size > 1
     ElevatedCard(
         colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
@@ -329,41 +361,61 @@ private fun TranscriptCard(item: TranscriptItem) {
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    DateFormat.getTimeInstance(DateFormat.MEDIUM).format(Date(item.timeMillis)),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                tookLabel(item.chunkSeconds)?.let {
-                    Spacer(Modifier.width(8.dp))
+                FlowRow(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.Center,
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
                     Text(
-                        "· $it chunk",
+                        DateFormat.getTimeInstance(DateFormat.MEDIUM).format(Date(item.timeMillis)),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                }
-                if (!multi) {
-                    tookLabel(item.took[item.models.first()])?.let {
+                    tookLabel(item.chunk?.seconds)?.let {
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            "· took $it",
+                            "· $it chunk",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                    if (!multi) {
+                        tookLabel(item.took[item.models.first()])?.let {
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                "· took $it",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    if (item.lang.isNotBlank()) {
+                        Spacer(Modifier.width(8.dp))
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                        ) {
+                            Text(
+                                item.lang.uppercase(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
                 }
-                if (item.lang.isNotBlank()) {
-                    Spacer(Modifier.width(8.dp))
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                    ) {
-                        Text(
-                            item.lang.uppercase(),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+
+                if (showAudio) {
+                    ChunkButton(onPlay, loading = phase == Phase.Loading) {
+                        Icon(
+                            if (phase == Phase.Playing) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                            contentDescription = if (phase == Phase.Playing) "Stop" else "Play",
+                            modifier = Modifier.size(20.dp),
                         )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    ChunkButton(onDownload, loading = downloading) {
+                        Icon(Icons.Rounded.Download, contentDescription = "Download", modifier = Modifier.size(20.dp))
                     }
                 }
             }
@@ -434,5 +486,16 @@ private fun MicButton(state: StreamUiState, onClick: () -> Unit) {
                 modifier = Modifier.size(36.dp),
             )
         }
+    }
+}
+
+@Composable
+private fun ChunkButton(onClick: () -> Unit, loading: Boolean, icon: @Composable () -> Unit) {
+    FilledTonalIconButton(
+        onClick = onClick,
+        modifier = Modifier.size(36.dp),
+        colors = IconButtonDefaults.filledTonalIconButtonColors(),
+    ) {
+        if (loading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else icon()
     }
 }

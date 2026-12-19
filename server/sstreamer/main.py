@@ -2,14 +2,17 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import hmac
 import logging
+import re
 import time
 
 from aiohttp import web
 
 from . import config as config_mod
 from .asr import create_recognizers
+from .audio import wav_slice
 from .webrtc import PeerManager
 
 log = logging.getLogger("sstreamer")
@@ -25,6 +28,7 @@ def build_app(cfg: config_mod.Config) -> web.Application:
     async def health(_request: web.Request) -> web.Response:
         return web.json_response({"status": "ok", "backend": "+".join(r.name for r in recs.values()),
                                   "models": list(recs), "default_models": default_models,
+                                  "recording": recording_on,
                                   "sessions": len(peers.pcs),
                                   "uptime": round(time.time() - started)})
 
@@ -48,12 +52,47 @@ def build_app(cfg: config_mod.Config) -> web.Application:
         answer = await peers.handle_offer(sdp, type_, models)
         return web.json_response({"sdp": answer.sdp, "type": answer.type})
 
+    transcripts = cfg.path(cfg.get("server", "transcripts_dir", "transcripts"))
+    recording_on = bool(cfg.get("recording", "enabled", True))
+
+    def authorized(request: web.Request) -> bool:
+        auth = request.headers.get("Authorization", "")
+        supplied = auth[7:] if auth.lower().startswith("bearer ") else ""
+        return bool(token) and hmac.compare_digest(supplied.encode(), token.encode())
+
+    async def audio(request: web.Request) -> web.Response:
+        """The audio of one chunk, cut from the session recording, as a WAV file."""
+        if not authorized(request):
+            return web.json_response({"error": "unauthorized"}, status=401)
+        sid = request.match_info["sid"]
+        if not recording_on or not re.fullmatch(r"[0-9a-f]{8}", sid):
+            return web.json_response({"error": "not found"}, status=404)
+        try:
+            start = float(request.query["start"])
+            end = float(request.query["end"])
+        except (KeyError, ValueError):
+            return web.json_response({"error": "start and end (seconds) are required"}, status=400)
+        files = sorted(transcripts.glob(f"*_{sid}.wav"))
+        if not files:
+            return web.json_response({"error": "recording not found"}, status=404)
+        live = peers.sessions.get(sid)
+        if live is not None and live.recorder is not None:
+            live.recorder.flush()  # make the newest audio visible on disk
+        try:
+            data = await asyncio.get_running_loop().run_in_executor(None, wav_slice, files[0], start, end)
+        except ValueError as e:
+            return web.json_response({"error": str(e)}, status=400)
+        name = f"{sid}_{start:.1f}-{end:.1f}.wav"
+        return web.Response(body=data, content_type="audio/wav",
+                            headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
     async def on_shutdown(_app: web.Application) -> None:
         await peers.shutdown()
 
     app = web.Application()
     app.router.add_get("/health", health)
     app.router.add_post("/offer", offer)
+    app.router.add_get("/audio/{sid}", audio)
     app.on_shutdown.append(on_shutdown)
     return app
 

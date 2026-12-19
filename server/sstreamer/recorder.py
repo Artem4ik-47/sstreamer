@@ -39,6 +39,10 @@ class WavRecorder:
             self._since_header = 0
             self._write_header()
 
+    def flush(self) -> None:
+        if self._f is not None:
+            self._f.flush()
+
     def close(self) -> None:
         if self._f is not None:
             self._write_header()

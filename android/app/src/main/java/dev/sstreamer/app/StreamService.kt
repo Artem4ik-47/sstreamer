@@ -88,9 +88,11 @@ class StreamService : Service() {
         }
     }
 
-    /** Chunk length from the message's start/end (seconds), or null if absent. */
-    private fun chunkOf(j: org.json.JSONObject): Double? =
-        if (j.has("start") && j.has("end")) (j.optDouble("end") - j.optDouble("start")).takeIf { it > 0 } else null
+    /** Chunk location from the message (session id + start/end seconds), or null if absent. */
+    private fun chunkOf(j: org.json.JSONObject): ChunkRef? =
+        if (j.has("start") && j.has("end") && j.optDouble("end") > j.optDouble("start")) {
+            ChunkRef(j.optString("session").ifBlank { null }, j.optDouble("start"), j.optDouble("end"))
+        } else null
 
     private fun onConnectionState(s: PeerConnection.PeerConnectionState) {
         scope.launch {

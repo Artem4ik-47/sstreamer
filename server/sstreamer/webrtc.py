@@ -30,6 +30,7 @@ class PeerManager:
             for name, rec in recognizers.items()
         }
         self.pcs: set[RTCPeerConnection] = set()
+        self.sessions: dict[str, Session] = {}  # active sessions by id
 
     async def handle_offer(self, sdp: str, type_: str, models: list[str]) -> RTCSessionDescription:
         sid = uuid.uuid4().hex[:8]
@@ -38,6 +39,7 @@ class PeerManager:
         store = TranscriptStore(self.cfg.path(self.cfg.get("server", "transcripts_dir", "transcripts")), sid)
         recorder = WavRecorder(store.wav) if self.cfg.get("recording", "enabled", True) else None
         session = Session(sid, self.cfg, [self.runners[m] for m in models], store, recorder)
+        self.sessions[sid] = session
         log.info("[%s] new session, models: %s", sid, ", ".join(models))
 
         @pc.on("datachannel")
@@ -79,6 +81,7 @@ class PeerManager:
         finally:
             log.info("[%s] audio ended", session.id)
             await session.close()
+            self.sessions.pop(session.id, None)
             await pc.close()
             self.pcs.discard(pc)
 
