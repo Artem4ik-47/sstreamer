@@ -78,15 +78,19 @@ class StreamService : Service() {
                 "segment" -> {
                     val arr = j.optJSONArray("models")
                     val models = if (arr != null) (0 until arr.length()).map { arr.getString(it) } else listOf("parakeet")
-                    StreamRepository.addSegment(j.optInt("seg", -1), models)
+                    StreamRepository.addSegment(j.optInt("seg", -1), models, chunkOf(j))
                 }
                 "final" -> StreamRepository.addFinal(
                     j.optString("model", "parakeet"), j.optInt("seg", -1), j.optString("text"), j.optString("lang"),
-                    j.optDouble("took", -1.0),
+                    j.optDouble("took", -1.0), chunkOf(j),
                 )
             }
         }
     }
+
+    /** Chunk length from the message's start/end (seconds), or null if absent. */
+    private fun chunkOf(j: org.json.JSONObject): Double? =
+        if (j.has("start") && j.has("end")) (j.optDouble("end") - j.optDouble("start")).takeIf { it > 0 } else null
 
     private fun onConnectionState(s: PeerConnection.PeerConnectionState) {
         scope.launch {

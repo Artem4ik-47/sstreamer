@@ -138,6 +138,8 @@ fun SettingsSheet(
                 Switch(checked = voice, onCheckedChange = { voice = it })
             }
             Spacer(Modifier.height(4.dp))
+            val ctx = androidx.compose.ui.platform.LocalContext.current
+            val version = remember { runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 FilledTonalButton(
                     onClick = { onTest(url.trim()) },
@@ -149,6 +151,14 @@ fun SettingsSheet(
                     enabled = url.isNotBlank() && token.isNotBlank(),
                     modifier = Modifier.weight(1f),
                 ) { Text("Save") }
+            }
+            if (version != null) {
+                Text(
+                    "Version $version",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         }
     }

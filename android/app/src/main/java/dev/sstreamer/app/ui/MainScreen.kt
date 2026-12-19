@@ -302,7 +302,7 @@ private fun TranscriptCard(item: TranscriptItem) {
                             tookLabel(item.took[m])?.let {
                                 Spacer(Modifier.width(8.dp))
                                 Text(
-                                    it,
+                                    "took $it",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -334,11 +334,19 @@ private fun TranscriptCard(item: TranscriptItem) {
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                tookLabel(item.chunkSeconds)?.let {
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "· $it chunk",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 if (!multi) {
                     tookLabel(item.took[item.models.first()])?.let {
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            "· $it",
+                            "· took $it",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

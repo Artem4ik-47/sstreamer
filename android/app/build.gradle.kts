@@ -3,6 +3,15 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// The version follows the git history, so every commit/update gets a higher number:
+// versionCode = number of commits, versionName = 0.2.<commits> (+ "+" while there are uncommitted changes).
+fun git(vararg args: String): String? = runCatching {
+    providers.exec { commandLine("git", *args); workingDir = rootDir }.standardOutput.asText.get().trim()
+}.getOrNull()
+
+val commitCount = git("rev-list", "--count", "HEAD")?.toIntOrNull() ?: 1
+val dirty = !git("status", "--porcelain", "--", ".").isNullOrBlank()
+
 android {
     namespace = "dev.sstreamer.app"
     compileSdk {
@@ -13,8 +22,8 @@ android {
         applicationId = "dev.sstreamer.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = commitCount
+        versionName = "0.2.$commitCount" + if (dirty) "+" else ""
     }
 
     buildTypes {
