@@ -243,6 +243,10 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
    Grey italic text is Parakeet's live guess; a card appears when you pause, and Whisper's text
    fills in under "Transcribing…" a few seconds later. Tap the button again to stop.
 
+While the server is still starting (it decodes a short dummy clip with each model so your first
+real chunk isn't slow, ~5-30 s after a restart), the status chip at the top says **Server warming
+up…**; you can already start recording, the first results just come a little later.
+
 Streaming runs in a foreground service (you'll see a notification), so it keeps going with the
 screen off. The menu (⋮) copies all text or clears the list. The app version (shown at the bottom
 of the settings sheet) is `0.2.<number of git commits>`, so it rises with every update you build.

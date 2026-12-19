@@ -37,3 +37,8 @@ class ParakeetRecognizer:
         self._rec.decode_stream(s)
         text = s.result.text.strip()
         return Result(text=text, lang=guess_lang(text))
+
+    def warmup(self) -> None:
+        """One throw-away decode so the first real chunk doesn't pay the start-up cost."""
+        rng = np.random.default_rng(0)
+        self.transcribe((rng.standard_normal(SAMPLE_RATE * 2) * 0.01).astype(np.float32))

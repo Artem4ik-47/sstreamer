@@ -93,14 +93,24 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _recording = MutableStateFlow<Boolean?>(null)
     val recordingAvailable: StateFlow<Boolean?> = _recording
 
+    /** True while the server is still loading/warming its models. */
+    private val _warming = MutableStateFlow(false)
+    val warmingUp: StateFlow<Boolean> = _warming
+
+    /** Reads /health; while the server reports it is warming up, keeps checking every 2 s. */
     suspend fun refreshModels(url: String) {
         if (url.isBlank()) return
-        val h = runCatching { WebRtcClient.health(url) }.getOrNull()
-        _available.value = h?.models
-        _recording.value = h?.recording
+        while (true) {
+            val h = runCatching { WebRtcClient.health(url) }.getOrNull()
+            _available.value = h?.models
+            _recording.value = h?.recording
+            _warming.value = h?.warming == true
+            if (h?.warming != true) return
+            kotlinx.coroutines.delay(2000)
+        }
     }
 
     /** Returns a short human readable result. */
     suspend fun testConnection(url: String): Result<String> =
-        runCatching { WebRtcClient.health(url) }.onSuccess { _available.value = it.models; _recording.value = it.recording }.map { it.summary }
+        runCatching { WebRtcClient.health(url) }.onSuccess { _available.value = it.models; _recording.value = it.recording; _warming.value = it.warming }.map { it.summary }
 }

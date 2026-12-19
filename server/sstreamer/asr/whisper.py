@@ -46,3 +46,15 @@ class WhisperRecognizer:
         )
         text = " ".join(s.text.strip() for s in segments).strip()
         return Result(text=text, lang=info.language or guess_lang(text))
+
+    def warmup(self) -> None:
+        """One throw-away decode (VAD off, so the model really runs) to avoid a slow first chunk."""
+        rng = np.random.default_rng(0)
+        audio = (rng.standard_normal(16000 * 3) * 0.01).astype(np.float32)
+        segments, _ = self._model.transcribe(
+            audio, language=self._w.get("language") or "en",
+            beam_size=int(self._w.get("beam_size", 5)), vad_filter=False,
+            condition_on_previous_text=False, word_timestamps=True,
+        )
+        for _ in segments:
+            pass
