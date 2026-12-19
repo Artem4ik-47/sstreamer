@@ -103,7 +103,6 @@ fun MainScreen(vm: MainViewModel) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     val available by vm.availableModels.collectAsStateWithLifecycle()
     val recordingAvailable by vm.recordingAvailable.collectAsStateWithLifecycle()
-    val warmingUp by vm.warmingUp.collectAsStateWithLifecycle()
     val playback by vm.playback.collectAsStateWithLifecycle()
     val downloading by vm.downloading.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
@@ -116,10 +115,7 @@ fun MainScreen(vm: MainViewModel) {
         val s = settings
         if (s != null && !s.isComplete) showSettings = true
     }
-    // re-check the server on url change and whenever a stream ends (it may have restarted meanwhile)
-    LaunchedEffect(settings?.url, state.status) {
-        if (state.status != Status.Connecting) settings?.url?.let { vm.refreshModels(it) }
-    }
+    LaunchedEffect(settings?.url) { settings?.url?.let { vm.refreshModels(it) } }
     LaunchedEffect(Unit) { vm.messages.collect { snackbar.showSnackbar(it) } }
     LaunchedEffect(state.error) {
         state.error?.let { snackbar.showSnackbar(it) }
@@ -190,7 +186,7 @@ fun MainScreen(vm: MainViewModel) {
         floatingActionButtonPosition = androidx.compose.material3.FabPosition.Center,
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
-            StatusRow(state, warmingUp)
+            StatusRow(state)
             TranscriptList(
                 state, Modifier.weight(1f),
                 audioEnabled = recordingAvailable != false,
@@ -219,7 +215,7 @@ fun MainScreen(vm: MainViewModel) {
 }
 
 @Composable
-private fun StatusRow(state: StreamUiState, warmingUp: Boolean) {
+private fun StatusRow(state: StreamUiState) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(state.status) {
         while (state.status == Status.Live) {
@@ -233,12 +229,11 @@ private fun StatusRow(state: StreamUiState, warmingUp: Boolean) {
         animationSpec = infiniteRepeatable(tween(800), RepeatMode.Reverse), label = "dot",
     )
     val (label, dot) = when (state.status) {
-        Status.Idle -> if (warmingUp) "Server warming up…" to MaterialTheme.colorScheme.tertiary
-        else "Ready" to MaterialTheme.colorScheme.outline
+        Status.Idle -> "Ready" to MaterialTheme.colorScheme.outline
         Status.Connecting -> "Connecting…" to MaterialTheme.colorScheme.tertiary
         Status.Live -> {
             val sec = ((now - state.liveSince) / 1000).coerceAtLeast(0)
-            "Live · %02d:%02d".format(sec / 60, sec % 60) + (if (warmingUp) " · server warming up" else "") to Color(0xFFE5484D)
+            "Live · %02d:%02d".format(sec / 60, sec % 60) to Color(0xFFE5484D)
         }
         Status.Error -> "Disconnected" to MaterialTheme.colorScheme.error
     }
@@ -250,7 +245,7 @@ private fun StatusRow(state: StreamUiState, warmingUp: Boolean) {
                 Box(
                     Modifier
                         .size(10.dp)
-                        .alpha(if (state.status == Status.Live || state.status == Status.Connecting || warmingUp) dotAlpha else 1f)
+                        .alpha(if (state.status == Status.Live || state.status == Status.Connecting) dotAlpha else 1f)
                         .background(dot, CircleShape)
                 )
             },

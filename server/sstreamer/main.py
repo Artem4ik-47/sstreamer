@@ -24,13 +24,11 @@ def build_app(cfg: config_mod.Config) -> web.Application:
     default_models = [m for m in cfg.default_models() if m in recs]
     token = str(cfg.get("auth", "token", ""))
     started = time.time()
-    warming: set[str] = set(recs)  # models that are still doing their warm-up decode
 
     async def health(_request: web.Request) -> web.Response:
         return web.json_response({"status": "ok", "backend": "+".join(r.name for r in recs.values()),
                                   "models": list(recs), "default_models": default_models,
                                   "recording": recording_on,
-                                  "ready": not warming, "warming": sorted(warming),
                                   "sessions": len(peers.pcs),
                                   "uptime": round(time.time() - started)})
 
@@ -88,22 +86,6 @@ def build_app(cfg: config_mod.Config) -> web.Application:
         return web.Response(body=data, content_type="audio/wav",
                             headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
-    async def on_startup(_app: web.Application) -> None:
-        """Warm every model on its own worker (real decodes queue behind it, so order is kept)."""
-        loop = asyncio.get_running_loop()
-
-        def run(name: str, runner) -> None:
-            t0 = time.time()
-            try:
-                getattr(runner.rec, "warmup", lambda: None)()
-                log.info("%s warmed up in %.1f s", name, time.time() - t0)
-            except Exception:
-                log.exception("%s warm-up failed (continuing)", name)
-            loop.call_soon_threadsafe(warming.discard, name)
-
-        for name, runner in peers.runners.items():
-            runner.executor.submit(run, name, runner)
-
     async def on_shutdown(_app: web.Application) -> None:
         await peers.shutdown()
 
@@ -111,7 +93,6 @@ def build_app(cfg: config_mod.Config) -> web.Application:
     app.router.add_get("/health", health)
     app.router.add_post("/offer", offer)
     app.router.add_get("/audio/{sid}", audio)
-    app.on_startup.append(on_startup)
     app.on_shutdown.append(on_shutdown)
     return app
 
