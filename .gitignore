@@ -22,3 +22,14 @@ server/python/
 server/.cache/
 bench/
 *.wav
+
+# Android Studio / Gradle generated files
+android/gradle/gradle-daemon-jvm.properties
+.kotlin/
+.cxx/
+.externalNativeBuild/
+captures/
+*.aab
+*.hprof
+*.log
+.DS_Store
