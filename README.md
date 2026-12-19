@@ -130,9 +130,9 @@ Without systemd, run the command from step 2 in `tmux`/`screen` or with your ini
 
 ### Update (code and models)
 
-Work in the **`server` folder of your installation** (below `SERVER_DIR`; with the layout of step 1
-that is `/opt/sstreamer/repo/server`, and if you copied the files yourself it is the folder that
-holds `install.sh`, `.venv` and `config.toml`).
+`SERVER_DIR` is the folder that holds `install.sh`, `.venv` and `config.toml`: with the layout of
+step 1 it is `/opt/sstreamer/repo/server`; on a server where you copied the files yourself (like
+`/opt/sstreamer`) it is that folder.
 
 * **Installed with `git clone` (step 1):**
 
