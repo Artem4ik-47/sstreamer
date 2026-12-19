@@ -65,6 +65,7 @@ Pick a folder for the app (here `/opt/sstreamer`) and a user to run it. On SELin
 ```bash
 sudo useradd --system --create-home --home-dir /opt/sstreamer --shell /usr/sbin/nologin sstreamer
 sudo -u sstreamer git clone https://github.com/Artem4ik-47/sstreamer.git /opt/sstreamer/repo
+sudo restorecon -R /opt/sstreamer      # SELinux systems only (Fedora, RHEL...); skip if `getenforce` fails or says Disabled
 cd /opt/sstreamer/repo/server
 sudo -u sstreamer env PATH=/usr/local/bin:/usr/bin:/bin bash install.sh
 ```
@@ -314,7 +315,7 @@ server (see "Update") before using the new app, otherwise the tab says the serve
 | Text appears late | Normal: the final text arrives after a ~0.6 s pause; grey "partial" text is the live guess |
 | Whisper text arrives late | Normal: Whisper needs ~10 s per utterance even on 16 threads. Use Parakeet for live reading and Whisper for accuracy, or re-read the saved `.whisper.txt` afterwards |
 | Installer fails to download models | Check outbound access to `github.com`; just run it again |
-| Service fails with `status=203/EXEC` or *permission denied* | SELinux: install under `/opt`, not `/home`; make sure the service user owns the folder |
+| Service fails with `status=203/EXEC`, or *Permission denied* when it writes `transcripts/` (the app says "Server error 500") | SELinux: install under `/opt`, not `/home`; run `sudo restorecon -R /opt/sstreamer` (a freshly created home folder can give the cloned files a wrong label) and restart the service; make sure the service user owns the folder. `journalctl \| grep avc` shows the denials |
 
 Test the server without a phone (from the server or any machine with the Python packages):
 
