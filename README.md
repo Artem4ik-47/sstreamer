@@ -78,7 +78,8 @@ The installer:
 1. creates the Python environment `.venv` and installs the dependencies;
 2. creates `config.toml` from `config.example.toml`;
 3. generates a random access token in `.env` and **prints it once** — write it down;
-4. downloads the speech models (≈ 0.5 GB).
+4. downloads the speech models (≈ 0.65 GB for Parakeet and the voice detector, plus ≈ 1.6 GB for
+   Whisper; the whole installation is about 3.2 GB with Python and the dependencies).
 
 Options: `--port 9000` (HTTP port, default 8080), `--whisper` (also install faster-whisper, see
 below), `--upgrade-deps` (upgrade all Python packages), `--help`.
