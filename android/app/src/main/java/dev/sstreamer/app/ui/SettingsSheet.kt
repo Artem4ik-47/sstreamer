@@ -1,6 +1,9 @@
 package dev.sstreamer.app.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -68,7 +71,11 @@ fun SettingsSheet(
         ),
     ) {
         Column(
+            // scrollable and keyboard-aware: with the keyboard open the sheet is short, and a plain column
+            // would squeeze its last rows (the Voice processing switch ended up drawn over the fields above)
             Modifier
+                .imePadding()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp)
                 .padding(bottom = 24.dp)
                 .navigationBarsPadding(),
